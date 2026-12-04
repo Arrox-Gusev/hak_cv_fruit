@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f6f4eb">
+  <title>Фруктовая корзина</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <header class="top"><div class="wrap header-inner">
+    <a class="brand" href="#studio">Фруктовая корзина</a>
+    <nav aria-label="Навигация"><a href="#studio">Проверка</a><a href="#history">История</a></nav>
+  </div></header>
+  <main class="wrap">
+    <div id="test-banner" class="banner" hidden>Тестовый режим · предсказания имитируются</div>
+    <section id="studio" aria-labelledby="studio-title">
+      <div class="title-row">
+        <h1 id="studio-title">Соберите корзину</h1>
+        <label class="profile">Режим <select id="profile">
+          <option value="core">Четыре класса</option>
+          <option value="extended">Все поддерживаемые фрукты</option>
+        </select></label>
+      </div>
+      <p id="model-status" class="muted" role="status"></p>
+      <div class="workbench">
+        <section class="view" aria-label="Источник изображения">
+          <div class="toolbar">
+            <label class="button primary file">Загрузить фото<input id="photo" type="file" accept="image/jpeg,image/png"></label>
+            <button id="camera" type="button">Включить камеру</button>
+            <label id="switch-label" class="camera-picker" hidden>Камера <select id="devices" aria-label="Камера"></select></label>
+          </div>
+          <div class="stage">
+            <div id="empty" class="empty">
+              <div class="focus-mark" aria-hidden="true"><i></i></div>
+              <strong>Добавьте фото или включите камеру</strong>
+              <span>JPEG или PNG до 12 МБ</span>
+            </div>
+            <video id="video" playsinline muted autoplay hidden></video>
+            <div id="preview" class="frame" hidden><img id="preview-image" alt="Обработанный кадр"><canvas id="overlay" aria-hidden="true"></canvas></div>
+            <canvas id="capture" hidden></canvas>
+          </div>
+          <div class="toolbar bottom-bar">
+            <label><input id="boxes" type="checkbox" checked> Рамки</label>
+            <label><input id="masks" type="checkbox" disabled> Контуры</label>
+            <button id="save" type="button" disabled>Сохранить кадр</button>
+          </div>
+          <p id="scan-status" role="status" class="notice" hidden></p>
+        </section>
+        <aside class="basket" aria-labelledby="basket-title">
+          <h2 id="basket-title">Состав корзины</h2>
+          <div class="basket-head"><span>Фрукт</span><span>Цель</span><span>В кадре</span><span>Разница</span></div>
+          <div id="counts"></div>
+          <div id="extra-counts" class="extra" hidden></div>
+          <div class="attempt">
+            <p id="basket-status" class="notice" aria-live="polite">Задайте цель и включите камеру.</p>
+            <button id="restart" type="button" disabled>Новая проверка</button>
+            <button id="retry-auto" type="button" hidden>Повторить сохранение</button>
+            <a id="confirmation" href="#history" hidden>Открыть подтверждение</a>
+          </div>
+          <details class="settings">
+            <summary>Устойчивость совпадения</summary>
+            <label>Кадры <input id="stable-frames" type="number" min="2" max="20" value="3" required></label>
+            <label>Секунды <input id="stable-seconds" type="number" min=".3" max="10" step=".1" value="1" required></label>
+          </details>
+        </aside>
+      </div>
+    </section>
+    <section id="history" aria-labelledby="history-title">
+      <div class="title-row"><h2 id="history-title">История снимков</h2><a class="button" href="/export/history.json">Скачать JSON истории</a></div>
+      <p id="history-status" class="muted" role="status"></p>
+      <div class="history-layout">
+        <ul id="history-list" class="history-list"></ul>
+        <article id="detail" class="detail" hidden>
+          <div class="title-row"><h3 id="detail-title">Снимок</h3><a id="detail-export" href="">Скачать JSON</a></div>
+          <div class="frame"><img id="detail-image" alt="Сохранённый кадр"><canvas id="detail-overlay" aria-hidden="true"></canvas></div>
+          <p id="detail-counts"></p><p id="detail-model" class="muted"></p>
+          <form id="nutrition" hidden>
+            <h3>КБЖУ</h3>
+            <p>Масса съедобной части, г</p>
+            <div id="mass-fields"></div>
+            <button type="submit">Рассчитать и сохранить</button>
+            <p id="nutrition-result" role="status"></p>
+            <a href="https://fdc.nal.usda.gov/" target="_blank" rel="noreferrer">USDA FoodData Central</a>
+          </form>
+        </article>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

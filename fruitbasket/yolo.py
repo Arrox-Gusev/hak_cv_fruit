@@ -1,0 +1,65 @@
+import os
+from functools import lru_cache
+from importlib import metadata
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+ULTRALYTICS_VERSION = "8.3.228"
+_config_dir = None
+
+
+def local_weights(value):
+    path = Path(value).expanduser().resolve()
+    if path.suffix != ".pt" or not path.is_file() or not path.stat().st_size:
+        raise ValueError(f"Файл весов .pt отсутствует или пуст: {path}. Укажите локальный файл --weights "
+                         "или путь к Kaggle Input.")
+    return path
+
+
+@lru_cache(maxsize=1)
+def yolo_runtime():
+    global _config_dir
+    try:
+        version = metadata.version("ultralytics")
+    except metadata.PackageNotFoundError as error:
+        raise ValueError("Установите зависимости инференса из requirements-inference.txt.") from error
+    if version != ULTRALYTICS_VERSION:
+        raise ValueError(f"Требуется ultralytics=={ULTRALYTICS_VERSION}, установлено {version}.")
+    _config_dir = TemporaryDirectory(prefix="fruit-yolo-settings-")
+    os.environ.update(YOLO_CONFIG_DIR=_config_dir.name, YOLO_OFFLINE="true", YOLO_AUTOINSTALL="false", WANDB_MODE="disabled",
+                      COMET_MODE="DISABLED", CLEARML_OFFLINE_MODE="1")
+    from ultralytics import YOLO, settings
+    from ultralytics import utils
+    from ultralytics.data import utils as data_utils
+    from ultralytics.nn import tasks
+    from ultralytics.utils import checks, downloads
+
+    def disabled(*args, **kwargs):
+        raise RuntimeError("Автоматические загрузки Ultralytics отключены. Укажите локальный файл.")
+
+    def existing_weights(file, *args, **kwargs):
+        return str(local_weights(file))
+
+    # In this release safe_download may make an initial request in offline mode.
+    downloads.safe_download = data_utils.safe_download = disabled
+    downloads.download = data_utils.download = disabled
+    downloads.get_github_assets = disabled
+    downloads.attempt_download_asset = tasks.attempt_download_asset = existing_weights
+    data_utils.check_font = checks.check_font = lambda *args, **kwargs: None
+    utils.ONLINE = checks.ONLINE = checks.AUTOINSTALL = False
+    settings.update({key: False for key in
+                     ("sync", "hub", "wandb", "clearml", "comet", "dvc", "mlflow", "neptune", "raytune")
+                     if key in settings})
+    return YOLO
+
+
+def load_model(weights):
+    path = local_weights(weights)
+    return yolo_runtime()(str(path))
+
+
+def file_sha256(path):
+    import hashlib
+
+    with open(path, "rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()

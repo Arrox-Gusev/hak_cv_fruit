@@ -1,0 +1,13 @@
+{
+  "model_family": "YOLO11n",
+  "imgsz": 640,
+  "conf": 0.25,
+  "nms_iou": 0.65,
+  "match_iou": 0.5,
+  "max_det": 300,
+  "seed": 42,
+  "epochs": 60,
+  "patience": 12,
+  "batch": 16,
+  "workers": 2
+}

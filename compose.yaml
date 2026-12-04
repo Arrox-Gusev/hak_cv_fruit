@@ -1,0 +1,60 @@
+services:
+  app:
+    build:
+      context: .
+      target: app
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://fruit:fruit-local-dev@postgres:5432/fruitbasket}
+      INFERENCE_URL: ${INFERENCE_URL:-http://inference:8001}
+      INFERENCE_TIMEOUT: ${INFERENCE_TIMEOUT:-20}
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).close()"]
+      interval: 20s
+      timeout: 7s
+      retries: 3
+
+  inference:
+    build:
+      context: .
+      target: inference
+    environment:
+      CORE_WEIGHTS: ${CORE_WEIGHTS:-/models/best.pt}
+      CORE_SEG_WEIGHTS: ${CORE_SEG_WEIGHTS:-}
+      EXTENDED_WEIGHTS: ${EXTENDED_WEIGHTS:-}
+      EXTENDED_SEG_WEIGHTS: ${EXTENDED_SEG_WEIGHTS:-}
+      EXTENDED_DATASET_YAML: ${EXTENDED_DATASET_YAML:-}
+      INFERENCE_CONFIG: ${INFERENCE_CONFIG:-/project/config/baseline.json}
+      INFERENCE_FROZEN: ${INFERENCE_FROZEN:-}
+      ADMISSION_CONFIG: ${ADMISSION_CONFIG:-/project/config/admission.json}
+      INFERENCE_DEVICE: ${INFERENCE_DEVICE:-cpu}
+      INFERENCE_TEST_MODE: ${INFERENCE_TEST_MODE:-0}
+    volumes:
+      - ./weights:/models:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/ready', timeout=3).close()"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
+
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-fruitbasket}
+      POSTGRES_USER: ${POSTGRES_USER:-fruit}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fruit-local-dev}
+    volumes:
+      - fruit_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+volumes:
+  fruit_data:

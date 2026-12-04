@@ -1,0 +1,11 @@
+**
+!fruitbasket/
+!fruitbasket/**
+!config/
+!config/*.json
+!requirements-*.txt
+!alembic.ini
+!migrations/
+!migrations/**
+**/__pycache__/
+**/*.pyc

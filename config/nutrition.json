@@ -1,0 +1,9 @@
+{
+  "source": "USDA FoodData Central, SR Legacy",
+  "foods": {
+    "apple": {"fdc_id": 171688, "kcal": 52, "protein_g": 0.26, "fat_g": 0.17, "carbs_g": 13.81},
+    "banana": {"fdc_id": 173944, "kcal": 89, "protein_g": 1.09, "fat_g": 0.33, "carbs_g": 22.84},
+    "pear": {"fdc_id": 169118, "kcal": 57, "protein_g": 0.36, "fat_g": 0.14, "carbs_g": 15.23},
+    "orange": {"fdc_id": 169097, "kcal": 47, "protein_g": 0.94, "fat_g": 0.12, "carbs_g": 11.75}
+  }
+}

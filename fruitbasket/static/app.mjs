@@ -1,0 +1,463 @@
+import { CameraLoop } from './camera.mjs';
+
+const byId = (id) => document.getElementById(id);
+const profile = byId('profile');
+const video = byId('video');
+const counts = byId('counts');
+const photo = byId('photo');
+let appConfig;
+let stream;
+let activeAttempt;
+let preview;
+let selected;
+let cameraGeneration = 0;
+let viewGeneration = 0;
+let pendingAuto;
+let lastResult;
+const colors = ['#91df44', '#ffdc4b', '#86d6ff', '#ff975e'];
+const sources = {photo: 'Фото', camera: 'Камера', auto: 'Набор собран'};
+const dates = new Intl.DateTimeFormat('ru-RU', {dateStyle: 'short', timeStyle: 'medium'});
+
+async function request(url, method = 'GET', body, signal) {
+  const headers = {};
+  if (body instanceof Blob) headers['Content-Type'] = 'application/octet-stream';
+  else if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(body);
+  }
+  const response = await fetch(url, {method, body, headers, signal});
+  if (response.status === 204) return;
+  const result = await response.json();
+  if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Проверьте параметры запроса.');
+  return result;
+}
+
+function notice(id, message, error = false) {
+  const element = byId(id);
+  element.textContent = message;
+  element.hidden = !message;
+  element.dataset.error = String(error);
+}
+
+function writeCounts(result) {
+  for (const row of counts.children) {
+    const count = result?.counts[row.dataset.key] ?? 0;
+    const delta = count - Number(row.querySelector('input').value);
+    row.querySelector('strong').textContent = result ? count : '–';
+    const badge = row.querySelector('.delta');
+    badge.dataset.sign = !result ? '' : delta > 0 ? 'extra' : delta < 0 ? 'short' : 'match';
+    badge.textContent = !result ? '–' : delta > 0 ? 'Лишние ' + delta : delta < 0 ? 'Не хватает ' + -delta : 'Точно';
+  }
+  const extra = byId('extra-counts');
+  const registry = result?.classes ?? appConfig.profiles[profile.value]?.classes
+    ?? (profile.value === 'extended' ? appConfig.extended_registry : []) ?? [];
+  extra.replaceChildren();
+  for (const fruit of registry.filter((item) => item.id === null)) {
+    const name = document.createElement('span');
+    name.textContent = fruit.caption + (fruit.status === 'experimental' ? ' · эксперимент' : '');
+    const value = document.createElement('strong');
+    value.textContent = result?.counts[fruit.key] ?? '–';
+    extra.append(name, value);
+  }
+  extra.hidden = !extra.children.length;
+}
+
+function target() {
+  const result = {};
+  for (const row of counts.children) {
+    const control = row.querySelector('input');
+    if (!control.reportValidity()) throw new Error('Проверьте количество фруктов в корзине.');
+    result[row.dataset.key] = control.valueAsNumber;
+  }
+  return result;
+}
+
+function configureCounts() {
+  for (const fruit of appConfig.core) {
+    const row = document.createElement('div');
+    row.className = 'count-row';
+    row.dataset.key = fruit.key;
+    const name = document.createElement('label');
+    name.htmlFor = 'target-' + fruit.key;
+    name.textContent = fruit.caption;
+    const input = document.createElement('input');
+    Object.assign(input, {id: name.htmlFor, type: 'number', min: 0, max: 999, value: 0, required: true});
+    input.addEventListener('input', () => resetAttempt());
+    const badge = document.createElement('span');
+    badge.className = 'delta';
+    row.append(name, input, document.createElement('strong'), badge);
+    counts.append(row);
+  }
+}
+
+function draw(canvas, result) {
+  canvas.width = result.width;
+  canvas.height = result.height;
+  const ctx = canvas.getContext('2d');
+  const scale = Math.max(1, result.width / 640);
+  ctx.lineWidth = 2.5 * scale;
+  ctx.font = 'bold ' + Math.max(12, 15 * scale) + 'px system-ui';
+  const colorFor = (box) => colors[((box.id ?? box.index + 1) - 1) % colors.length];
+  if (byId('masks').checked) for (const box of result.contours) {
+    ctx.strokeStyle = colorFor(box);
+    ctx.fillStyle = colorFor(box) + '44';
+    ctx.beginPath();
+    for (const [x, y] of box.polygon) ctx.lineTo(x, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  if (byId('boxes').checked) for (const box of result.detections) {
+    const [x1, y1, x2, y2] = box.xyxy;
+    const color = colorFor(box);
+    const label = box.name + ' ' + Math.round(box.confidence * 100) + '%';
+    const top = Math.max(0, y1 - 20 * scale);
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    ctx.fillRect(x1, top, ctx.measureText(label).width + 8 * scale, 20 * scale);
+    ctx.fillStyle = '#111b12';
+    ctx.fillText(label, x1 + 4 * scale, top + 15 * scale);
+  }
+}
+
+async function showFrame(result) {
+  const image = new Image();
+  image.src = '/api/frames/' + result.frame_id + '/image';
+  await image.decode();
+  return image.src;
+}
+
+async function renderFrame(result, generation) {
+  const src = await showFrame(result);
+  if (generation !== viewGeneration) return false;
+  preview = result;
+  lastResult = result;
+  byId('preview-image').src = src;
+  byId('empty').hidden = true;
+  byId('preview').hidden = false;
+  byId('save').disabled = false;
+  byId('masks').disabled = !(result.mask_model || selected?.contours.length);
+  draw(byId('overlay'), result);
+  writeCounts(result);
+  return true;
+}
+
+function frameBlob() {
+  if (video.readyState < 2) return Promise.reject(new Error('Камера ещё не передала кадр.'));
+  const canvas = byId('capture');
+  const factor = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+  canvas.width = Math.round(video.videoWidth * factor);
+  canvas.height = Math.round(video.videoHeight * factor);
+  canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve, reject) => canvas.toBlob((blob) => {
+    if (blob) resolve(blob);
+    else reject(new Error('Не удалось прочитать кадр камеры.'));
+  }, 'image/jpeg', .91));
+}
+
+const loop = new CameraLoop(async (session, sequence, signal) => {
+  const blob = await frameBlob();
+  const query = new URLSearchParams({profile: session.profile, attempt_id: session.id, sequence});
+  return request('/api/frames?' + query, 'POST', blob, signal);
+}, async (result, session) => {
+  if (session.generation !== viewGeneration) return;
+  if (result.candidate_id && !pendingAuto) {
+    pendingAuto = {attempt: session.id, frame: result.candidate_id, tries: 0, nextRetry: 0};
+  }
+  const job = pendingAuto;
+  let save;
+  if (job && !job.saved) {
+    if (result.snapshot_id) save = presentAutomatic(job, result.snapshot_id);
+    else if (job.tries < 3 && Date.now() >= job.nextRetry) save = saveAutomatic(job);
+  }
+  try {
+    if (!await renderFrame(result, session.generation)) return;
+    notice('scan-status', '');
+    if (!job) {
+      const state = Object.values(result.target).some(Boolean)
+        ? (result.stable_frames > 0 ? 'Точное совпадение · удерживайте корзину в кадре.' : 'Сверьте разницу по видам.')
+        : 'Задайте непустой состав для автоснимка.';
+      notice('basket-status', state);
+    }
+  } finally {
+    await save;
+  }
+}, (error) => notice('scan-status', error.message, true));
+
+async function presentAutomatic(job, id) {
+  if (pendingAuto !== job) return;
+  job.saved = true;
+  byId('retry-auto').hidden = true;
+  notice('basket-status', 'Набор собран');
+  const link = byId('confirmation');
+  link.dataset.snapshot = id;
+  link.hidden = false;
+  await refreshHistory();
+}
+
+async function saveAutomatic(job) {
+  if (pendingAuto !== job || job.saved || job.saving) return;
+  job.saving = true;
+  job.tries += 1;
+  byId('retry-auto').hidden = true;
+  try {
+    const saved = await request('/api/attempts/' + job.attempt + '/save', 'POST', {frame_id: job.frame});
+    await presentAutomatic(job, saved.id);
+  } catch (error) {
+    if (pendingAuto !== job) return;
+    job.nextRetry = Date.now() + 1000 * job.tries;
+    byId('retry-auto').hidden = false;
+    notice('basket-status', 'Снимок готов. ' + error.message, true);
+  } finally {
+    job.saving = false;
+  }
+}
+
+function detachAttempt() {
+  loop.stop();
+  const previous = activeAttempt;
+  activeAttempt = undefined;
+  pendingAuto = undefined;
+  byId('confirmation').hidden = byId('retry-auto').hidden = true;
+  if (previous) request('/api/attempts/' + previous, 'DELETE').catch(() => {});
+}
+
+async function resetAttempt() {
+  if (!stream) {
+    writeCounts(lastResult);
+    return;
+  }
+  detachAttempt();
+  const generation = ++viewGeneration;
+  writeCounts(null);
+  byId('save').disabled = true;
+  preview = null;
+  lastResult = null;
+  byId('preview').hidden = true;
+  video.hidden = false;
+  try {
+    const frames = byId('stable-frames');
+    const seconds = byId('stable-seconds');
+    if (!frames.reportValidity() || !seconds.reportValidity()) return;
+    const currentProfile = profile.value;
+    const result = await request('/api/attempts', 'POST', {
+      profile: currentProfile, target: target(), frames: frames.valueAsNumber, seconds: seconds.valueAsNumber,
+    });
+    if (generation !== viewGeneration || !stream) {
+      request('/api/attempts/' + result.attempt_id, 'DELETE').catch(() => {});
+      return;
+    }
+    activeAttempt = result.attempt_id;
+    notice('basket-status', 'Проверяем текущий кадр…');
+    loop.start({id: activeAttempt, profile: currentProfile, generation});
+  } catch (error) {
+    if (generation === viewGeneration) notice('basket-status', error.message, true);
+  }
+}
+
+function stopCamera() {
+  ++cameraGeneration;
+  ++viewGeneration;
+  detachAttempt();
+  stream?.getTracks().forEach((track) => track.stop());
+  stream = undefined;
+  video.srcObject = null;
+  video.hidden = true;
+  byId('empty').hidden = Boolean(preview);
+  byId('switch-label').hidden = true;
+  byId('restart').disabled = true;
+  byId('camera').textContent = 'Включить камеру';
+  byId('camera').disabled = false;
+  notice('basket-status', 'Задайте цель и включите камеру.');
+}
+
+async function startCamera(deviceId) {
+  stopCamera();
+  const generation = cameraGeneration;
+  byId('camera').disabled = true;
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Откройте приложение через localhost или HTTPS для доступа к камере.');
+    const capture = await navigator.mediaDevices.getUserMedia({
+      audio: false, video: deviceId ? {deviceId: {exact: deviceId}} : {facingMode: {ideal: 'environment'}},
+    });
+    if (generation !== cameraGeneration) {
+      capture.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    stream = capture;
+    video.srcObject = stream;
+    for (const track of stream.getVideoTracks()) track.addEventListener('ended', () => {
+      if (generation === cameraGeneration) {
+        stopCamera();
+        notice('scan-status', 'Видеопоток остановлен. Включите камеру снова.', true);
+      }
+    });
+    await video.play();
+    if (generation !== cameraGeneration) return;
+    byId('empty').hidden = true;
+    byId('camera').textContent = 'Остановить камеру';
+    byId('camera').disabled = false;
+    byId('restart').disabled = false;
+    notice('scan-status', '');
+    await resetAttempt();
+    const devices = (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind === 'videoinput');
+    if (generation !== cameraGeneration) return;
+    const chooser = byId('devices');
+    chooser.replaceChildren(...devices.map((device, index) => new Option(device.label || 'Камера ' + (index + 1), device.deviceId)));
+    chooser.value = stream.getVideoTracks()[0].getSettings().deviceId;
+    byId('switch-label').hidden = devices.length < 2;
+  } catch (error) {
+    if (generation !== cameraGeneration) return;
+    stopCamera();
+    const cameraErrors = {
+      NotAllowedError: 'Разрешите доступ к камере в настройках браузера.',
+      NotFoundError: 'Камера не найдена. Подключите камеру или загрузите фото.',
+      NotReadableError: 'Камера занята или недоступна. Закройте другие приложения, использующие её.',
+    };
+    notice('scan-status', cameraErrors[error.name] ?? error.message, true);
+  }
+}
+
+const countSummary = (result) => Object.entries(result.counts).map(([key, value]) =>
+  (appConfig.core.find((fruit) => fruit.key === key)?.caption ?? key) + ' ' + value).join(' · ');
+
+async function refreshHistory() {
+  try {
+    const history = await request('/api/history');
+    byId('history-list').replaceChildren(...history.map((item) => {
+      const li = document.createElement('li');
+      const button = document.createElement('button');
+      button.textContent = sources[item.source] + ' · ' + dates.format(new Date(item.captured_at));
+      button.addEventListener('click', () => openSnapshot(item.id));
+      li.append(button);
+      return li;
+    }));
+    notice('history-status', history.length ? '' : 'Сохранённых снимков пока нет.');
+  } catch (error) {
+    notice('history-status', error.message, true);
+  }
+}
+
+function displayNutrition(card) {
+  if (!card) { byId('nutrition-result').textContent = ''; return; }
+  const t = card.totals;
+  byId('nutrition-result').textContent = t.kcal + ' ккал · Б ' + t.protein_g + ' г · Ж ' + t.fat_g + ' г · У ' + t.carbs_g + ' г';
+}
+
+let detailRequest = 0;
+async function openSnapshot(id) {
+  const generation = ++detailRequest;
+  try {
+    const result = await request('/api/history/' + id);
+    if (generation !== detailRequest) return;
+    selected = result;
+    byId('detail').hidden = false;
+    byId('detail-title').textContent = sources[result.source] + ' · ' + dates.format(new Date(result.captured_at));
+    byId('detail-image').src = result.image_url;
+    byId('detail-export').href = '/export/' + id + '.json';
+    byId('detail-counts').textContent = countSummary(result) + (result.target ? ' | Цель: ' + countSummary({counts: result.target}) : '');
+    byId('detail-model').textContent = 'Модель ' + result.model.file + (result.model.sha256 ? ' · ' + result.model.sha256.slice(0, 12) : ' · имитация');
+    byId('masks').disabled = !(result.contours.length || appConfig.profiles[profile.value]?.has_masks);
+    draw(byId('detail-overlay'), result);
+    const keys = appConfig.nutrition_keys.filter((key) => result.counts[key] > 0);
+    byId('nutrition').hidden = !keys.length;
+    byId('mass-fields').replaceChildren(...keys.map((key) => {
+      const label = document.createElement('label');
+      label.textContent = appConfig.core.find((fruit) => fruit.key === key).caption;
+      const input = document.createElement('input');
+      Object.assign(input, {type: 'number', min: 0, max: 100000, step: 'any', name: key,
+                            value: result.nutrition?.portions[key]?.grams ?? ''});
+      label.append(input);
+      return label;
+    }));
+    displayNutrition(result.nutrition);
+  } catch (error) {
+    if (generation === detailRequest) notice('history-status', error.message, true);
+  }
+}
+
+function showProfile() {
+  const report = appConfig.profiles[profile.value];
+  const errors = appConfig.errors;
+  notice('model-status', report ? report.model.file + (report.has_masks ? ' · Маски доступны' : ' · Весов сегментации нет')
+    : (errors?.[profile.value] ?? 'Веса выбранного режима не подключены.'), !report);
+  byId('masks').disabled = !(report?.has_masks || selected?.contours.length);
+  byId('test-banner').hidden = !appConfig.test_mode;
+}
+
+async function refreshModelStatus() {
+  try {
+    appConfig = await request('/api/config');
+    showProfile();
+    writeCounts(lastResult);
+  } catch (error) {
+    notice('model-status', error.message, true);
+  }
+}
+
+async function bind() {
+  appConfig = await request('/api/config');
+  configureCounts();
+  showProfile();
+  writeCounts(null);
+  window.setInterval(() => {
+    if (appConfig.errors?.connection) refreshModelStatus();
+  }, 5000);
+  await refreshHistory();
+  profile.addEventListener('change', () => {
+    ++viewGeneration;
+    preview = lastResult = null;
+    byId('preview').hidden = byId('save').disabled = true;
+    byId('empty').hidden = Boolean(stream);
+    showProfile();
+    resetAttempt();
+  });
+  photo.addEventListener('change', async () => {
+    const file = photo.files[0];
+    photo.value = '';
+    if (!file) return;
+    stopCamera();
+    const generation = viewGeneration;
+    notice('scan-status', 'Обрабатываем фото…');
+    try {
+      const result = await request('/api/frames?profile=' + profile.value, 'POST', file);
+      if (await renderFrame(result, generation)) notice('scan-status', 'Фото обработано.');
+    } catch (error) {
+      if (generation === viewGeneration) notice('scan-status', error.message, true);
+    }
+  });
+  byId('camera').addEventListener('click', () => stream ? stopCamera() : startCamera());
+  byId('devices').addEventListener('change', (event) => startCamera(event.target.value));
+  byId('restart').addEventListener('click', resetAttempt);
+  for (const key of ['stable-frames', 'stable-seconds']) byId(key).addEventListener('change', resetAttempt);
+  byId('retry-auto').addEventListener('click', () => { if (pendingAuto) saveAutomatic(pendingAuto); });
+  byId('confirmation').addEventListener('click', (event) => openSnapshot(event.currentTarget.dataset.snapshot));
+  byId('save').addEventListener('click', async () => {
+    const frame = preview;
+    if (!frame) return;
+    try {
+      const saved = await request('/api/frames/' + frame.frame_id + '/save', 'POST');
+      notice('scan-status', 'Кадр сохранён.');
+      await refreshHistory();
+      await openSnapshot(saved.id);
+    } catch (error) { notice('scan-status', error.message, true); }
+  });
+  for (const id of ['boxes', 'masks']) byId(id).addEventListener('change', () => {
+    if (preview) draw(byId('overlay'), preview);
+    if (selected) draw(byId('detail-overlay'), selected);
+  });
+  byId('nutrition').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const id = selected.id;
+    const masses = Object.fromEntries([...new FormData(event.currentTarget)]
+      .filter(([, value]) => value !== '').map(([key, value]) => [key, Number(value)]));
+    try {
+      const card = await request('/api/history/' + id + '/nutrition', 'POST', {masses});
+      if (selected.id === id) displayNutrition(card);
+    } catch (error) { notice('nutrition-result', error.message, true); }
+  });
+  window.addEventListener('pagehide', stopCamera);
+}
+
+bind().catch((error) => notice('model-status', error.message, true));
