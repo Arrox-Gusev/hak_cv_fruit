@@ -14,6 +14,16 @@ let cameraGeneration = 0;
 let viewGeneration = 0;
 let pendingAuto;
 let lastResult;
+let photoFile;
+let liveTimer;
+let lastLiveAt;
+let liveInterval;
+let extraSignature;
+const liveOverlay = byId('live-overlay');
+const lateFrame = byId('late-frame');
+const lateOverlay = byId('late-overlay');
+const maskToggle = byId('masks');
+const stage = byId('preview').parentElement;
 const colors = ['#91df44', '#ffdc4b', '#86d6ff', '#ff975e'];
 const fruitLabels = {apple: 'Яблоко', banana: 'Банан', pear: 'Груша', orange: 'Апельсин'};
 const sources = {photo: 'Фото', camera: 'Камера', auto: 'Набор собран'};
@@ -52,15 +62,24 @@ function writeCounts(result) {
   const extra = byId('extra-counts');
   const registry = result?.classes ?? appConfig.profiles[profile.value]?.classes
     ?? (profile.value === 'extended' ? appConfig.extended_registry : []) ?? [];
+  const extras = registry.filter((item) => item.id === null);
+  const signature = JSON.stringify(extras.map(({key, caption}) => [key, caption, result?.counts[key]]));
+  if (signature === extraSignature) return;
+  extraSignature = signature;
+  byId('extra-summary').textContent = 'Другие фрукты · ' + extras.length;
+  byId('extra-panel').hidden = !extras.length;
   extra.replaceChildren();
-  for (const fruit of registry.filter((item) => item.id === null)) {
+  for (const fruit of extras) {
     const name = document.createElement('span');
-    name.textContent = fruit.caption + (fruit.status === 'experimental' ? ' · эксперимент' : '');
+    name.textContent = fruit.caption;
+    if (fruit.status === 'experimental') name.title = 'Экспериментальный класс';
     const value = document.createElement('strong');
     value.textContent = result?.counts[fruit.key] ?? '–';
-    extra.append(name, value);
+    const item = document.createElement('span');
+    item.className = 'fruit-chip';
+    item.append(name, value);
+    extra.append(item);
   }
-  extra.hidden = !extra.children.length;
 }
 
 function target() {
@@ -113,12 +132,14 @@ function draw(canvas, result) {
     const color = colorFor(box);
     const label = (fruitLabels[box.key] ?? box.caption) + ' ' + Math.round(box.confidence * 100) + '%';
     const top = Math.max(0, y1 - 20 * scale);
+    const labelWidth = Math.min(result.width, ctx.measureText(label).width + 8 * scale);
+    const left = Math.max(0, Math.min(x1, result.width - labelWidth));
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
-    ctx.fillRect(x1, top, ctx.measureText(label).width + 8 * scale, 20 * scale);
+    ctx.fillRect(left, top, labelWidth, 20 * scale);
     ctx.fillStyle = '#111b12';
-    ctx.fillText(label, x1 + 4 * scale, top + 15 * scale);
+    ctx.fillText(label, left + 4 * scale, top + 15 * scale, labelWidth - 7 * scale);
   }
 }
 
@@ -137,11 +158,63 @@ async function renderFrame(result, generation) {
   byId('preview-image').src = src;
   byId('empty').hidden = true;
   byId('preview').hidden = false;
+  fitStage(result, byId('preview'));
   byId('save').disabled = false;
-  byId('masks').disabled = !(result.mask_model || selected?.contours.length);
   draw(byId('overlay'), result);
   writeCounts(result);
   return true;
+}
+
+function fitStage(result, layer) {
+  const scale = Math.min(stage.clientWidth / result.width, stage.clientHeight / result.height);
+  layer.style.width = result.width * scale + 'px';
+  layer.style.height = result.height * scale + 'px';
+}
+
+function drawLive(result) {
+  fitStage(result, liveOverlay);
+  draw(liveOverlay, result);
+}
+
+async function showLateFrame(result) {
+  const generation = viewGeneration;
+  try {
+    const src = await showFrame(result);
+    if (generation !== viewGeneration || result !== preview || !stream || !liveOverlay.hidden) return;
+    if (!byId('boxes').checked && !maskToggle.checked) return;
+    byId('late-image').src = src;
+    draw(lateOverlay, result);
+    lateFrame.hidden = false;
+  } catch (error) {
+    if (generation === viewGeneration && result === preview) notice('scan-status', error.message, true);
+  }
+}
+
+function renderLive(result, sampledAt) {
+  preview = lastResult = result;
+  byId('save').disabled = false;
+  writeCounts(result);
+  const now = performance.now();
+  if (lastLiveAt !== undefined) {
+    const interval = now - lastLiveAt;
+    liveInterval = liveInterval ? liveInterval * .7 + interval * .3 : interval;
+  }
+  lastLiveAt = now;
+  byId('live-rate').textContent = liveInterval ? (1000 / liveInterval).toFixed(1) + ' кадров/с' : 'Камера';
+  byId('live-rate').hidden = false;
+  const maxAge = result.mask_model ? 1600 : 750;
+  const remaining = maxAge - (now - sampledAt);
+  clearTimeout(liveTimer);
+  liveOverlay.hidden = remaining <= 0;
+  if (remaining > 0) {
+    lateFrame.hidden = true;
+    drawLive(result);
+    liveTimer = setTimeout(() => { liveOverlay.hidden = true; }, remaining);
+  } else if (result.detections.length && (byId('boxes').checked || maskToggle.checked)) {
+    void showLateFrame(result);
+  } else {
+    lateFrame.hidden = true;
+  }
 }
 
 function frameBlob() {
@@ -158,31 +231,28 @@ function frameBlob() {
 }
 
 const loop = new CameraLoop(async (session, sequence, signal) => {
+  const sampledAt = performance.now();
   const blob = await frameBlob();
-  const query = new URLSearchParams({profile: session.profile, attempt_id: session.id, sequence});
-  return request('/api/frames?' + query, 'POST', blob, signal);
-}, async (result, session) => {
+  const query = new URLSearchParams({profile: session.profile, attempt_id: session.id, sequence,
+    masks: maskToggle.checked && !maskToggle.disabled});
+  return {result: await request('/api/frames?' + query, 'POST', blob, signal), sampledAt};
+}, ({result, sampledAt}, session) => {
   if (session.generation !== viewGeneration) return;
   if (result.candidate_id && !pendingAuto) {
     pendingAuto = {attempt: session.id, frame: result.candidate_id, tries: 0, nextRetry: 0};
   }
   const job = pendingAuto;
-  let save;
   if (job && !job.saved) {
-    if (result.snapshot_id) save = presentAutomatic(job, result.snapshot_id);
-    else if (job.tries < 3 && Date.now() >= job.nextRetry) save = saveAutomatic(job);
+    if (result.snapshot_id) void presentAutomatic(job, result.snapshot_id);
+    else if (job.tries < 3 && Date.now() >= job.nextRetry) void saveAutomatic(job);
   }
-  try {
-    if (!await renderFrame(result, session.generation)) return;
-    notice('scan-status', result.mask_error ?? '');
-    if (!job) {
-      const state = Object.values(result.target).some(Boolean)
-        ? (result.stable_frames > 0 ? 'Точное совпадение · удерживайте корзину в кадре.' : 'Сверьте разницу по видам.')
-        : 'Задайте непустой состав для автоснимка.';
-      notice('basket-status', state);
-    }
-  } finally {
-    await save;
+  renderLive(result, sampledAt);
+  notice('scan-status', result.mask_error ?? '');
+  if (!job) {
+    const state = Object.values(result.target).some(Boolean)
+      ? (result.stable_frames > 0 ? 'Точное совпадение · удерживайте корзину в кадре.' : 'Сверьте разницу по видам.')
+      : 'Задайте состав, чтобы сохранить снимок автоматически.';
+    notice('basket-status', state);
   }
 }, (error) => notice('scan-status', error.message, true));
 
@@ -217,6 +287,9 @@ async function saveAutomatic(job) {
 
 function detachAttempt() {
   loop.stop();
+  clearTimeout(liveTimer);
+  liveOverlay.hidden = lateFrame.hidden = byId('live-rate').hidden = true;
+  lastLiveAt = liveInterval = undefined;
   const previous = activeAttempt;
   activeAttempt = undefined;
   pendingAuto = undefined;
@@ -257,7 +330,8 @@ async function resetAttempt() {
   }
 }
 
-function stopCamera() {
+function stopCamera(retainFrame = true) {
+  const lastCameraFrame = retainFrame && stream ? preview : undefined;
   ++cameraGeneration;
   ++viewGeneration;
   detachAttempt();
@@ -271,22 +345,31 @@ function stopCamera() {
   byId('camera').textContent = 'Включить камеру';
   byId('camera').disabled = false;
   notice('basket-status', 'Задайте цель и включите камеру.');
+  if (lastCameraFrame) {
+    const generation = viewGeneration;
+    byId('save').disabled = true;
+    renderFrame(lastCameraFrame, generation).catch(error => {
+      if (generation === viewGeneration) notice('scan-status', error.message, true);
+    });
+  }
 }
 
 async function startCamera(deviceId) {
-  stopCamera();
+  stopCamera(false);
   const generation = cameraGeneration;
   byId('camera').disabled = true;
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('Откройте приложение через localhost или HTTPS для доступа к камере.');
     const capture = await navigator.mediaDevices.getUserMedia({
-      audio: false, video: deviceId ? {deviceId: {exact: deviceId}} : {facingMode: {ideal: 'environment'}},
+      audio: false, video: {width: {ideal: 1280}, height: {ideal: 720}, frameRate: {ideal: 30},
+        ...(deviceId ? {deviceId: {exact: deviceId}} : {facingMode: {ideal: 'environment'}})},
     });
     if (generation !== cameraGeneration) {
       capture.getTracks().forEach((track) => track.stop());
       return;
     }
     stream = capture;
+    photoFile = null;
     video.srcObject = stream;
     for (const track of stream.getVideoTracks()) track.addEventListener('ended', () => {
       if (generation === cameraGeneration) {
@@ -320,8 +403,11 @@ async function startCamera(deviceId) {
   }
 }
 
-const countSummary = (result) => Object.entries(result.counts).map(([key, value]) =>
-  (appConfig.core.find((fruit) => fruit.key === key)?.caption ?? key) + ' ' + value).join(' · ');
+const countSummary = (result) => {
+  const classes = [...appConfig.core, ...(appConfig.profiles.extended?.classes ?? [])];
+  return Object.entries(result.counts).filter(([key, value]) => value || appConfig.core.some(fruit => fruit.key === key))
+    .map(([key, value]) => (classes.find((fruit) => fruit.key === key)?.caption ?? key) + ' ' + value).join(' · ');
+};
 
 async function refreshHistory() {
   try {
@@ -382,8 +468,9 @@ function showProfile() {
   const report = appConfig.profiles[profile.value];
   const errors = appConfig.errors;
   const warning = appConfig.warnings?.[profile.value] ?? errors?.[profile.value + '_segment'];
-  const masks = report?.has_masks ? 'Маски доступны' : 'Контуры недоступны';
-  notice('model-status', report ? [report.model.file, masks, warning].filter(Boolean).join(' · ')
+  const supported = report && (report.classes.length + ' ' + (report.classes.length === 4 ? 'вида' : 'видов'));
+  const masks = report?.has_masks ? 'Доступны контуры' : 'Контуры недоступны';
+  notice('model-status', report ? [supported, masks, warning].filter(Boolean).join(' · ')
     : (errors?.[profile.value] ?? errors?.connection ?? 'Веса выбранного режима не подключены.'), !report);
   byId('masks').disabled = !(report?.has_masks || selected?.contours.length);
   byId('test-banner').hidden = !appConfig.test_mode;
@@ -396,6 +483,41 @@ async function refreshModelStatus() {
     writeCounts(lastResult);
   } catch (error) {
     notice('model-status', error.message, true);
+  }
+}
+
+async function submitPhoto(file) {
+  stopCamera(false);
+  const generation = viewGeneration;
+  preview = lastResult = null;
+  byId('preview').hidden = true;
+  byId('empty').hidden = false;
+  byId('save').disabled = true;
+  writeCounts(null);
+  const masks = maskToggle.checked && !maskToggle.disabled;
+  notice('scan-status', masks ? 'Распознаём фрукты и строим контуры…' : 'Распознаём фрукты…');
+  try {
+    const query = new URLSearchParams({profile: profile.value, masks});
+    const result = await request('/api/frames?' + query, 'POST', file);
+    if (await renderFrame(result, generation)) {
+      if (!masks && maskToggle.checked && !maskToggle.disabled) return addFrameContours(result, generation);
+      notice('scan-status', result.mask_error ?? '');
+    }
+  } catch (error) {
+    if (generation === viewGeneration) notice('scan-status', error.message, true);
+  }
+}
+
+async function addFrameContours(frame, generation) {
+  byId('save').disabled = true;
+  notice('scan-status', 'Строим контуры для этого кадра…');
+  try {
+    const result = await request('/api/frames/' + frame.frame_id + '/contours', 'POST');
+    if (await renderFrame(result, generation)) notice('scan-status', result.mask_error ?? '');
+  } catch (error) {
+    if (generation !== viewGeneration) return;
+    notice('scan-status', error.message, true);
+    byId('save').disabled = false;
   }
 }
 
@@ -413,21 +535,16 @@ async function bind() {
     byId('preview').hidden = byId('save').disabled = true;
     byId('empty').hidden = Boolean(stream);
     showProfile();
-    resetAttempt();
+    if (stream) void resetAttempt();
+    else if (photoFile) void submitPhoto(photoFile);
+    else writeCounts(null);
   });
-  photo.addEventListener('change', async () => {
+  photo.addEventListener('change', () => {
     const file = photo.files[0];
     photo.value = '';
     if (!file) return;
-    stopCamera();
-    const generation = viewGeneration;
-    notice('scan-status', 'Обрабатываем фото…');
-    try {
-      const result = await request('/api/frames?profile=' + profile.value, 'POST', file);
-      if (await renderFrame(result, generation)) notice('scan-status', result.mask_error ?? 'Фото обработано.');
-    } catch (error) {
-      if (generation === viewGeneration) notice('scan-status', error.message, true);
-    }
+    photoFile = file;
+    void submitPhoto(file);
   });
   byId('camera').addEventListener('click', () => stream ? stopCamera() : startCamera());
   byId('devices').addEventListener('change', (event) => startCamera(event.target.value));
@@ -446,9 +563,19 @@ async function bind() {
     } catch (error) { notice('scan-status', error.message, true); }
   });
   for (const id of ['boxes', 'masks']) byId(id).addEventListener('change', () => {
-    if (preview) draw(byId('overlay'), preview);
+    if (id === 'masks' && maskToggle.checked && !stream && preview && !preview.mask_model) {
+      void addFrameContours(preview, viewGeneration);
+    } else if (preview && stream) {
+      if (!liveOverlay.hidden) drawLive(preview);
+      if (!lateFrame.hidden) void showLateFrame(preview);
+      if (!byId('boxes').checked && !maskToggle.checked) lateFrame.hidden = true;
+    } else if (preview) draw(byId('overlay'), preview);
     if (selected) draw(byId('detail-overlay'), selected);
   });
+  new ResizeObserver(() => {
+    if (stream && preview && !liveOverlay.hidden) drawLive(preview);
+    else if (preview && !byId('preview').hidden) fitStage(preview, byId('preview'));
+  }).observe(stage);
   byId('nutrition').addEventListener('submit', async (event) => {
     event.preventDefault();
     const id = selected.id;
@@ -459,7 +586,7 @@ async function bind() {
       if (selected.id === id) displayNutrition(card);
     } catch (error) { notice('nutrition-result', error.message, true); }
   });
-  window.addEventListener('pagehide', stopCamera);
+  window.addEventListener('pagehide', () => stopCamera(false));
   await refreshHistory();
 }
 

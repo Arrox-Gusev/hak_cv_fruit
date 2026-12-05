@@ -68,3 +68,11 @@ kaggle kernels output sadiarajpootkhan/yolov8-object-detection --file-pattern '^
 ~~~
 
 У [mark-360/Fruit-Detection](https://github.com/mark-360/Fruit-Detection) найдены два `.pt` в ветке main, у [Blink-emines/fruit_sorter](https://github.com/Blink-emines/fruit_sorter) — один, у обоих списки релизов пусты и лицензия весов не подтверждена. У [fruit-instance-segmentation-system](https://github.com/Soufiane-JADDA/fruit-instance-segmentation-system) указан AGPL-3.0, в Git-дереве и релизах файлов `.pt` нет. Эти файлы не использовались.
+
+## Расширенный режим и контуры
+
+- **`extended.pt`** — [Piyu12/fruit-veg-yolo11m-detector](https://huggingface.co/Piyu12/fruit-veg-yolo11m-detector), AGPL-3.0, YOLO11m на 35 классах овощей и фруктов. SHA-256 `499ccee2169731363de26146d9989942c27f3849f64509e0b5190cbd1c679c19`. Приложение показывает фруктовые классы из метаданных модели. Базовую корзину в этом режиме по-прежнему считает `best.pt`.
+- **`mobile_sam.pt`** — [MobileSAM из Ultralytics Assets](https://github.com/ultralytics/assets/releases/download/v8.3.0/mobile_sam.pt). SHA-256 `6dbb90523a35330fedd7f1d3dfc66f995213d81b29a5ca8108dbcdd4e37d6c2f`. Маски получены по рамкам детектора. На контрольном фото построены четыре контура.
+- **`johnatanvq-yolo11s.pt`** — [веса предложенного проекта](https://huggingface.co/johnatanvq/fruits-yolo-model), SHA-256 `7bb952a624a3d9577addab1df4b32088a035bc62934f4ed85591a5650797503d`. Фактические классы — яблоко, морковь и апельсин. На 100 локальных кадрах MAE для яблок и апельсинов составил 1,355 против 0,670 у `best.pt` с порогом 0,45. Из примера взят подход с независимым видеопотоком и обработкой свежих кадров. [Репозиторий автора](https://github.com/Johnatanvq/fruits_detection_model)
+
+Для подбора рабочего порога использованы 100 размеченных кадров и их версии с уменьшением до 480 px, затемнением и лёгким размытием. На исходных кадрах порог 0,45 снизил MAE с 0,468 до 0,398 и изменил долю точного состава с 56% до 52%. На имитации камеры порог 0,35 снизил MAE с 0,512 до 0,422 и повысил долю точного состава с 53% до 55%. Эти цифры относятся к указанному поднабору.
