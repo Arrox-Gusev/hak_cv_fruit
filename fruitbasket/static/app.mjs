@@ -24,6 +24,8 @@ const lateFrame = byId('late-frame');
 const lateOverlay = byId('late-overlay');
 const maskToggle = byId('masks');
 const stage = byId('preview').parentElement;
+const cameraIsPhotoOnly = !navigator.mediaDevices?.getUserMedia && matchMedia('(pointer: coarse)').matches;
+const startCameraLabel = cameraIsPhotoOnly ? 'Сделать фото' : 'Включить камеру';
 const colors = ['#f6ad9c', '#ffe38c', '#d4ee95', '#ffc188'];
 const fruitLabels = {apple: 'Яблоко', banana: 'Банан', pear: 'Груша', orange: 'Апельсин'};
 const sources = {photo: 'Фото', camera: 'Камера', auto: 'Набор собран'};
@@ -382,7 +384,7 @@ function stopCamera(retainFrame = true) {
   byId('empty').hidden = Boolean(preview);
   byId('switch-label').hidden = true;
   byId('restart').disabled = true;
-  byId('camera-label').textContent = 'Включить камеру';
+  byId('camera-label').textContent = startCameraLabel;
   byId('camera').dataset.active = 'false';
   byId('camera').disabled = false;
   notice('basket-status', 'Задайте цель и включите камеру.');
@@ -451,6 +453,13 @@ const countSummary = (result) => {
     .map(([key, value]) => (classes.find((fruit) => fruit.key === key)?.caption ?? key) + ' ' + value).join(' · ');
 };
 
+function updateHomeMetrics(history) {
+  const fruits = history.reduce((total, item) => total + Object.values(item.counts).reduce((sum, count) => sum + count, 0), 0);
+  byId('metric-snapshots').textContent = history.length;
+  byId('metric-fruits').textContent = fruits;
+  byId('stats-caption').hidden = history.length < 100;
+}
+
 let historyRequest = 0;
 let clearingHistory = false;
 async function refreshHistory() {
@@ -458,6 +467,7 @@ async function refreshHistory() {
   try {
     const history = await request('/api/history');
     if (generation !== historyRequest) return;
+    updateHomeMetrics(history);
     byId('history-list').replaceChildren(...history.map((item) => {
       const li = document.createElement('li');
       const button = document.createElement('button');
@@ -615,10 +625,23 @@ function showProfile() {
   byId('test-banner').hidden = !appConfig.test_mode;
 }
 
+function showRecognizedFruits() {
+  byId('metric-core').textContent = appConfig.core.length;
+  byId('recognized-fruits').replaceChildren(...appConfig.core.map((fruit) => {
+    const item = document.createElement('li');
+    item.dataset.fruit = fruit.key;
+    item.textContent = fruit.caption;
+    return item;
+  }));
+  const extended = appConfig.profiles.extended?.classes.length;
+  notice('recognized-extended', extended ? 'В расширенном режиме доступны ' + extended + ' видов.' : '');
+}
+
 async function refreshModelStatus() {
   try {
     appConfig = await request('/api/config');
     showProfile();
+    showRecognizedFruits();
     writeCounts(lastResult);
   } catch (error) {
     notice('model-status', error.message, true);
@@ -660,10 +683,68 @@ async function addFrameContours(frame, generation) {
   }
 }
 
+function navigateToScanner() {
+  window.location.hash = '#studio';
+  updateNavigation();
+}
+
+function openPhoto(file) {
+  if (!file) return;
+  notice('quick-status', '');
+  navigateToScanner();
+  photoFile = file;
+  void submitPhoto(file);
+}
+
+function openCamera() {
+  if (stream) stopCamera();
+  else if (cameraIsPhotoOnly) byId('phone-camera').click();
+  else void startCamera();
+}
+
+function bindQuickStart() {
+  const dropZone = byId('drop-photo');
+  dropZone.addEventListener('dragover', (event) => {
+    if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+    event.preventDefault();
+    dropZone.dataset.dragging = 'true';
+  });
+  dropZone.addEventListener('dragleave', (event) => {
+    if (!dropZone.contains(event.relatedTarget)) delete dropZone.dataset.dragging;
+  });
+  dropZone.addEventListener('drop', (event) => {
+    event.preventDefault();
+    delete dropZone.dataset.dragging;
+    if (byId('quick-photo').disabled) {
+      notice('quick-status', 'Сканер ещё подключается. Повторите загрузку чуть позже.', true);
+      return;
+    }
+    openPhoto(event.dataTransfer.files[0]);
+  });
+  byId('quick-camera').addEventListener('click', () => {
+    navigateToScanner();
+    openCamera();
+  });
+  byId('quick-example').addEventListener('click', () => {
+    navigateToScanner();
+    byId('scan-example').click();
+  });
+  for (const input of [photo, byId('quick-photo'), byId('phone-camera')]) {
+    input.addEventListener('change', () => {
+      const file = input.files[0];
+      input.value = '';
+      openPhoto(file);
+    });
+  }
+  if (cameraIsPhotoOnly) byId('quick-camera-label').textContent = startCameraLabel;
+  byId('camera-label').textContent = startCameraLabel;
+}
+
 async function bind() {
   appConfig = await request('/api/config');
   configureCounts();
   showProfile();
+  showRecognizedFruits();
   writeCounts(null);
   window.setInterval(() => {
     if (appConfig.errors?.connection) refreshModelStatus();
@@ -677,13 +758,6 @@ async function bind() {
     if (stream) void resetAttempt();
     else if (photoFile) void submitPhoto(photoFile);
     else writeCounts(null);
-  });
-  photo.addEventListener('change', () => {
-    const file = photo.files[0];
-    photo.value = '';
-    if (!file) return;
-    photoFile = file;
-    void submitPhoto(file);
   });
   byId('scan-example').addEventListener('click', async (event) => {
     const button = event.currentTarget;
@@ -702,7 +776,7 @@ async function bind() {
       button.disabled = false;
     }
   });
-  byId('camera').addEventListener('click', () => stream ? stopCamera() : startCamera());
+  byId('camera').addEventListener('click', openCamera);
   byId('devices').addEventListener('change', (event) => startCamera(event.target.value));
   byId('restart').addEventListener('click', resetAttempt);
   for (const key of ['stable-frames', 'stable-seconds']) byId(key).addEventListener('change', resetAttempt);
@@ -758,22 +832,26 @@ async function bind() {
     }
   });
   window.addEventListener('pagehide', () => stopCamera(false));
+  for (const id of ['quick-photo', 'quick-camera', 'quick-example']) byId(id).disabled = false;
   await refreshHistory();
 }
 
 function updateNavigation() {
-  const showingHistory = window.location.hash === '#history';
-  const active = showingHistory ? '#history' : '#studio';
-  if (showingHistory && (stream || byId('camera').disabled)) stopCamera();
-  byId('studio').hidden = showingHistory;
-  byId('history').hidden = !showingHistory;
+  const hash = window.location.hash;
+  const active = ['#studio', '#history'].includes(hash) ? hash : '#home';
+  if (active !== '#studio' && (stream || byId('camera').disabled)) stopCamera();
+  for (const id of ['home', 'studio', 'history']) byId(id).hidden = '#' + id !== active;
   for (const link of document.querySelectorAll('.top nav a')) {
     if (link.hash === active) link.setAttribute('aria-current', 'location');
     else link.removeAttribute('aria-current');
   }
-  window.scrollTo(0, 0);
+  if (hash !== '#start') window.scrollTo(0, 0);
 }
 
 window.addEventListener('hashchange', updateNavigation);
 updateNavigation();
-bind().catch((error) => notice('model-status', error.message, true));
+bindQuickStart();
+bind().catch((error) => {
+  notice('model-status', error.message, true);
+  notice('quick-status', error.message, true);
+});
