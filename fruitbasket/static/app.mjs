@@ -451,9 +451,13 @@ const countSummary = (result) => {
     .map(([key, value]) => (classes.find((fruit) => fruit.key === key)?.caption ?? key) + ' ' + value).join(' · ');
 };
 
+let historyRequest = 0;
+let clearingHistory = false;
 async function refreshHistory() {
+  const generation = ++historyRequest;
   try {
     const history = await request('/api/history');
+    if (generation !== historyRequest) return;
     byId('history-list').replaceChildren(...history.map((item) => {
       const li = document.createElement('li');
       const button = document.createElement('button');
@@ -477,10 +481,35 @@ async function refreshHistory() {
       li.append(button);
       return li;
     }));
+    byId('clear-history').disabled = clearingHistory || !history.length;
     notice('history-status', history.length ? '' : 'Сохранённых снимков пока нет.');
   } catch (error) {
-    notice('history-status', error.message, true);
+    if (generation === historyRequest) notice('history-status', error.message, true);
   }
+}
+
+async function clearHistory() {
+  if (!window.confirm('Удалить все сохранённые снимки и расчёты КБЖУ? Восстановить их будет невозможно.')) return;
+  const button = byId('clear-history');
+  clearingHistory = true;
+  button.disabled = true;
+  try {
+    await request('/api/history', 'DELETE');
+  } catch (error) {
+    notice('history-status', error.message, true);
+    button.disabled = !byId('history-list').childElementCount;
+    return;
+  } finally {
+    clearingHistory = false;
+  }
+  ++detailRequest;
+  selected = undefined;
+  byId('detail').hidden = true;
+  byId('detail-image').removeAttribute('src');
+  byId('history-list').replaceChildren();
+  byId('confirmation').hidden = true;
+  if (byId('scan-status').querySelector('a[href="#history"]')) notice('scan-status', '');
+  await refreshHistory();
 }
 
 function nutrientSummary(values) {
@@ -679,6 +708,7 @@ async function bind() {
   for (const key of ['stable-frames', 'stable-seconds']) byId(key).addEventListener('change', resetAttempt);
   byId('retry-auto').addEventListener('click', () => { if (pendingAuto) saveAutomatic(pendingAuto); });
   byId('confirmation').addEventListener('click', (event) => openSnapshot(event.currentTarget.dataset.snapshot));
+  byId('clear-history').addEventListener('click', clearHistory);
   byId('save').addEventListener('click', async () => {
     const frame = preview;
     if (!frame) return;
@@ -718,13 +748,13 @@ async function bind() {
     }
     try {
       const card = await request('/api/history/' + id + '/nutrition', 'POST', {masses});
-      if (selected.id === id) {
+      if (selected?.id === id) {
         selected.nutrition = card;
         displayNutrition(card);
         notice('nutrition-error', '');
       }
     } catch (error) {
-      if (selected.id === id) notice('nutrition-error', error.message, true);
+      if (selected?.id === id) notice('nutrition-error', error.message, true);
     }
   });
   window.addEventListener('pagehide', () => stopCamera(false));

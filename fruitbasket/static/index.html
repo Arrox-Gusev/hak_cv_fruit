@@ -99,9 +99,10 @@
     <section id="history" aria-labelledby="history-title" hidden>
       <div class="title-row">
         <h1 id="history-title">История снимков</h1>
-        <div class="history-export" aria-label="Экспорт истории">
+        <div class="history-actions" role="group" aria-label="Действия с историей">
           <a class="button" href="/export/history.json"><span class="icon icon-download" aria-hidden="true"></span>JSON</a>
           <a class="button" href="/export/history.csv"><span class="icon icon-download" aria-hidden="true"></span>CSV</a>
+          <button id="clear-history" class="danger" type="button" disabled>Очистить историю</button>
         </div>
       </div>
       <p id="history-status" class="muted" role="status"></p>

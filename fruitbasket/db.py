@@ -2,7 +2,7 @@ import os
 from functools import lru_cache
 
 from sqlalchemy import (Column, DateTime, Integer, LargeBinary, MetaData, String, Table,
-                        Text, create_engine, select, update)
+                        Text, create_engine, delete, select, text, update)
 from sqlalchemy.dialects.postgresql import JSONB, UUID, insert
 from sqlalchemy.engine import make_url
 
@@ -87,4 +87,11 @@ class Store:
 
     def set_nutrition(self, snapshot_id, nutrition):
         with self.engine.begin() as connection:
-            connection.execute(update(snapshots).where(snapshots.c.id == snapshot_id).values(nutrition=nutrition))
+            result = connection.execute(update(snapshots).where(snapshots.c.id == snapshot_id).values(nutrition=nutrition))
+            return result.rowcount == 1
+
+    def clear_history(self):
+        with self.engine.begin() as connection:
+            # Order the clear against saves, including the lookup after an idempotency conflict.
+            connection.execute(text("LOCK TABLE snapshots IN SHARE ROW EXCLUSIVE MODE"))
+            connection.execute(delete(snapshots))

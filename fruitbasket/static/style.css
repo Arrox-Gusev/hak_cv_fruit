@@ -194,7 +194,9 @@ summary { cursor: pointer; }
 
 #history > .title-row { margin-bottom: 24px; }
 .detail > .title-row { margin-bottom: 13px; }
-.history-export { display: flex; gap: 8px; }
+.history-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.history-actions .danger { color: var(--danger); border-color: #ddc6bd; }
+.history-actions .danger:hover:not(:disabled) { background: #faede7; border-color: #c88776; }
 .history-layout { display: grid; grid-template-columns: minmax(230px, .8fr) minmax(0, 1.65fr); gap: 24px; align-items: start; }
 .history-list { list-style: none; margin: 0; padding: 0; }
 .history-list button { width: 100%; justify-content: flex-start; gap: 11px; margin-bottom: .42rem; text-align: left; }
