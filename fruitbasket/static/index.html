@@ -3,44 +3,61 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#f3f3ec">
+  <meta name="theme-color" content="#f1f3e9">
   <title>Фруктовая корзина</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
-  <header class="top"><div class="wrap header-inner">
-    <a class="brand" href="#studio"><span aria-hidden="true" class="brand-mark"></span>Фруктовая корзина</a>
-    <nav aria-label="Навигация"><a href="#studio">Распознавание</a><a href="#history">История</a></nav>
-  </div></header>
+  <header class="top">
+    <div class="wrap header-inner">
+      <a class="brand" href="#studio"><span aria-hidden="true" class="brand-mark"></span>Фруктовая корзина</a>
+      <nav aria-label="Разделы приложения">
+        <a href="#studio" aria-current="location">Сканер</a>
+        <a href="#history">История</a>
+      </nav>
+    </div>
+  </header>
   <main class="wrap">
     <div id="test-banner" class="banner" hidden>Тестовый режим · предсказания имитируются</div>
     <section id="studio" aria-labelledby="studio-title">
-      <div class="title-row">
-        <h1 id="studio-title">Соберите корзину</h1>
+      <div class="title-row studio-heading">
+        <div>
+          <h1 id="studio-title">Сканер фруктов</h1>
+          <p>Наведите камеру на корзину или загрузите фото.</p>
+        </div>
         <label class="profile">Режим <select id="profile">
           <option value="core">Четыре класса</option>
           <option value="extended">Все поддерживаемые фрукты</option>
         </select></label>
       </div>
       <div class="workbench">
-        <section class="view" aria-label="Источник изображения">
-          <div class="toolbar source-bar">
-            <label class="button file">Загрузить фото<input id="photo" type="file" accept="image/jpeg,image/png"></label>
-            <button id="camera" class="primary" type="button">Включить камеру</button>
-            <label id="switch-label" class="camera-picker" hidden><select id="devices" aria-label="Камера"></select></label>
-          </div>
+        <section class="view" aria-label="Кадр для распознавания">
           <div class="stage">
             <div id="empty" class="empty">
-              <div class="focus-mark" aria-hidden="true"></div>
-              <strong>Добавьте фото или включите камеру</strong>
-              <span>JPEG или PNG до 12 МБ</span>
+              <img class="example-art" src="/assets/scanner-example.jpg" alt="">
+              <span class="sample-mark">Фото для примера</span>
             </div>
             <video id="video" playsinline muted autoplay hidden></video>
             <canvas id="live-overlay" aria-hidden="true" hidden></canvas>
             <div id="live-rate" class="live-rate" hidden></div>
             <div id="preview" class="frame" hidden><img id="preview-image" alt="Обработанный кадр"><canvas id="overlay" aria-hidden="true"></canvas></div>
             <canvas id="capture" hidden></canvas>
+            <div class="focus-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+            <label id="switch-label" class="camera-picker" hidden><select id="devices" aria-label="Камера"></select></label>
+            <div class="scan-controls" aria-label="Действия с кадром">
+              <label class="button glass file">
+                <span class="icon icon-upload" aria-hidden="true"></span><span>Фото</span>
+                <input id="photo" type="file" accept="image/jpeg,image/png" aria-label="Загрузить фото JPEG или PNG">
+              </label>
+              <button id="camera" class="shutter" type="button">
+                <span class="shutter-icon icon icon-camera" aria-hidden="true"></span>
+                <span id="camera-label">Включить камеру</span>
+              </button>
+              <button id="scan-example" class="button glass" type="button">
+                <span class="icon icon-scan" aria-hidden="true"></span><span>Пример</span>
+              </button>
+            </div>
           </div>
           <figure id="late-frame" class="late-frame" hidden>
             <div class="frame"><img id="late-image" alt="Последний обработанный кадр камеры"><canvas id="late-overlay" aria-hidden="true"></canvas></div>
@@ -49,13 +66,16 @@
           <div class="toolbar bottom-bar">
             <label><input id="boxes" type="checkbox" checked> Рамки</label>
             <label><input id="masks" type="checkbox" disabled> Контуры</label>
-            <button id="save" type="button" disabled>Сохранить кадр</button>
+            <button id="save" class="primary" type="button" disabled><span class="icon icon-save" aria-hidden="true"></span>Сохранить кадр</button>
           </div>
           <p id="scan-status" role="status" class="notice" hidden></p>
           <p id="model-status" class="model-status" role="status"></p>
         </section>
         <aside class="basket" aria-labelledby="basket-title">
-          <h2 id="basket-title">Состав корзины</h2>
+          <div class="basket-heading">
+            <h2 id="basket-title">Состав корзины</h2>
+            <span id="detected-total" class="detected-total" hidden>0 плодов</span>
+          </div>
           <div class="basket-head"><span>Фрукт</span><span>Цель</span><span>В кадре</span><span>Разница</span></div>
           <div id="counts"></div>
           <details id="extra-panel" class="extra-panel" open hidden>
@@ -64,7 +84,7 @@
           </details>
           <div class="attempt">
             <p id="basket-status" class="notice" aria-live="polite">Задайте цель и включите камеру.</p>
-            <button id="restart" type="button" disabled>Новая проверка</button>
+            <button id="restart" class="quiet" type="button" disabled>Новая проверка</button>
             <button id="retry-auto" type="button" hidden>Повторить сохранение</button>
             <a id="confirmation" href="#history" hidden>Открыть подтверждение</a>
           </div>
@@ -76,12 +96,12 @@
         </aside>
       </div>
     </section>
-    <section id="history" aria-labelledby="history-title">
+    <section id="history" aria-labelledby="history-title" hidden>
       <div class="title-row">
-        <h2 id="history-title">История снимков</h2>
-        <div class="toolbar">
-          <a class="button" href="/export/history.json">Скачать JSON истории</a>
-          <a class="button" href="/export/history.csv">CSV</a>
+        <h1 id="history-title">История снимков</h1>
+        <div class="history-export" aria-label="Экспорт истории">
+          <a class="button" href="/export/history.json"><span class="icon icon-download" aria-hidden="true"></span>JSON</a>
+          <a class="button" href="/export/history.csv"><span class="icon icon-download" aria-hidden="true"></span>CSV</a>
         </div>
       </div>
       <p id="history-status" class="muted" role="status"></p>
@@ -93,12 +113,19 @@
           <p id="detail-counts"></p><p id="detail-model" class="muted"></p>
           <form id="nutrition" hidden>
             <h3>КБЖУ</h3>
-            <p>Масса съедобной части, г</p>
+            <p class="muted">Введите общую массу съедобной части каждого вида. Пустые поля пропускаются.</p>
+            <p id="nutrition-source" class="muted"></p>
             <div id="mass-fields"></div>
-            <button type="submit">Рассчитать и сохранить</button>
-            <p id="nutrition-result" role="status"></p>
-            <a href="https://fdc.nal.usda.gov/" target="_blank" rel="noreferrer">USDA FoodData Central</a>
+            <div class="nutrition-actions">
+              <button class="primary" type="submit">Рассчитать и сохранить</button>
+            </div>
+            <p id="nutrition-error" role="status" class="notice" hidden></p>
+            <section id="nutrition-result" aria-live="polite" hidden>
+              <h4>Итого по введённой массе</h4>
+              <div id="nutrition-totals" class="nutrition-result"></div>
+            </section>
           </form>
+          <p id="nutrition-unavailable" class="muted" hidden></p>
         </article>
       </div>
     </section>

@@ -62,7 +62,13 @@ class PostgresTests(unittest.TestCase):
             self.assertEqual(detail["frame_sha256"], frame["sha256"])
             self.assertEqual(detail["model"]["file"], "fixture")
             self.assertTrue(restarted.get(detail["image_url"]).content.startswith(b"\xff\xd8"))
-            self.assertEqual(restarted.get("/export/" + snapshot_id + ".json").json()["snapshot"]["id"], snapshot_id)
+            nutrition = restarted.post("/api/history/" + snapshot_id + "/nutrition",
+                                       json={"masses": {"apple": 100, "banana": 50}})
+            self.assertEqual(nutrition.status_code, 200)
+            self.assertEqual(nutrition.json()["totals"]["kcal"], 96.5)
+            exported = restarted.get("/export/" + snapshot_id + ".json").json()["snapshot"]
+            self.assertEqual(exported["id"], snapshot_id)
+            self.assertEqual(exported["nutrition"], nutrition.json())
             history = restarted.get("/export/history.json").json()["snapshots"]
             self.assertEqual(sum(record["id"] == snapshot_id for record in history), 1)
             self.assertEqual(restarted.get("/ready").json(), {"postgres": True})

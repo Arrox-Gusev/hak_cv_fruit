@@ -52,3 +52,4 @@ exports/
 *.png
 *.webp
 *.mp4
+!fruitbasket/static/assets/scanner-example.jpg

@@ -17,7 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from .capture import CaptureError, Captures
 from .db import default_store
 from .domain import CORE, MAX_IMAGE_BYTES
-from .nutrition import NUTRITION, calculate
+from .nutrition import NUTRITION, calculate, nutrition_reference
 
 
 class InferenceUnavailable(Exception):
@@ -187,7 +187,8 @@ def create_app(store_factory=default_store):
 
     @application.get("/api/history/{snapshot_id}")
     def detail(snapshot_id: UUID):
-        return lookup(snapshot_id)
+        record = lookup(snapshot_id)
+        return {**record, "nutrition_reference": nutrition_reference(record["counts"])}
 
     @application.get("/api/history/{snapshot_id}/image")
     def history_image(snapshot_id: UUID):

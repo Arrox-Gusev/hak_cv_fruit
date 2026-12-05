@@ -1,9 +1,21 @@
 {
   "source": "USDA FoodData Central, SR Legacy",
   "foods": {
-    "apple": {"fdc_id": 171688, "kcal": 52, "protein_g": 0.26, "fat_g": 0.17, "carbs_g": 13.81},
-    "banana": {"fdc_id": 173944, "kcal": 89, "protein_g": 1.09, "fat_g": 0.33, "carbs_g": 22.84},
-    "pear": {"fdc_id": 169118, "kcal": 57, "protein_g": 0.36, "fat_g": 0.14, "carbs_g": 15.23},
-    "orange": {"fdc_id": 169097, "kcal": 47, "protein_g": 0.94, "fat_g": 0.12, "carbs_g": 11.75}
+    "apple": {"fdc_id": 171688, "description": "Apples, raw, with skin (Includes foods for USDA's Food Distribution Program)", "kcal": 52, "protein_g": 0.26, "fat_g": 0.17, "carbs_g": 13.81},
+    "banana": {"fdc_id": 173944, "description": "Bananas, raw", "kcal": 89, "protein_g": 1.09, "fat_g": 0.33, "carbs_g": 22.84},
+    "pear": {"fdc_id": 169118, "description": "Pears, raw", "kcal": 57, "protein_g": 0.36, "fat_g": 0.14, "carbs_g": 15.23},
+    "orange": {"fdc_id": 169097, "description": "Oranges, raw, all commercial varieties", "kcal": 47, "protein_g": 0.94, "fat_g": 0.12, "carbs_g": 11.75},
+    "cherry": {"fdc_id": 173954, "description": "Cherries, sour, red, raw", "kcal": 50, "protein_g": 1, "fat_g": 0.3, "carbs_g": 12.18},
+    "coconut": {"fdc_id": 170169, "description": "Nuts, coconut meat, raw", "kcal": 354, "protein_g": 3.33, "fat_g": 33.49, "carbs_g": 15.23},
+    "grape": {"fdc_id": 174683, "description": "Grapes, red or green (European type, such as Thompson seedless), raw", "kcal": 69, "protein_g": 0.72, "fat_g": 0.16, "carbs_g": 18.1},
+    "green orange": {"fdc_id": 169097, "description": "Oranges, raw, all commercial varieties", "kcal": 47, "protein_g": 0.94, "fat_g": 0.12, "carbs_g": 11.75, "note": "Справочно по обычному апельсину."},
+    "kiwi": {"fdc_id": 168153, "description": "Kiwifruit, green, raw", "kcal": 61, "protein_g": 1.14, "fat_g": 0.52, "carbs_g": 14.66},
+    "mango": {"fdc_id": 169910, "description": "Mangos, raw", "kcal": 60, "protein_g": 0.82, "fat_g": 0.38, "carbs_g": 14.98},
+    "melon": {"fdc_id": 169092, "description": "Melons, cantaloupe, raw", "kcal": 34, "protein_g": 0.84, "fat_g": 0.19, "carbs_g": 8.16, "note": "Справочно по дыне канталупе."},
+    "peach": {"fdc_id": 169928, "description": "Peaches, yellow, raw", "kcal": 39, "protein_g": 0.91, "fat_g": 0.25, "carbs_g": 9.54},
+    "pineapple": {"fdc_id": 169124, "description": "Pineapple, raw, all varieties", "kcal": 50, "protein_g": 0.54, "fat_g": 0.12, "carbs_g": 13.12},
+    "pomegranate": {"fdc_id": 169134, "description": "Pomegranates, raw", "kcal": 83, "protein_g": 1.67, "fat_g": 1.17, "carbs_g": 18.7},
+    "strawberry": {"fdc_id": 167762, "description": "Strawberries, raw", "kcal": 32, "protein_g": 0.67, "fat_g": 0.3, "carbs_g": 7.68},
+    "watermelon": {"fdc_id": 167765, "description": "Watermelon, raw", "kcal": 30, "protein_g": 0.61, "fat_g": 0.15, "carbs_g": 7.55}
   }
 }
