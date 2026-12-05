@@ -13,6 +13,14 @@ MAX_FRAME_SIDE = 1920
 CORE = {"apple": (1, "Яблоки"), "banana": (2, "Бананы"),
         "pear": (3, "Груши"), "orange": (4, "Апельсины")}
 ALIASES = {"apples": "apple", "bananas": "banana", "pears": "pear", "oranges": "orange"}
+FRUIT_CAPTIONS = {
+    "cherry": "Вишня", "coconut": "Кокос", "grape": "Виноград", "green orange": "Зелёный апельсин",
+    "kiwi": "Киви", "mango": "Манго", "melon": "Дыня", "peach": "Персик", "pineapple": "Ананас",
+    "pomegranate": "Гранат", "strawberry": "Клубника", "watermelon": "Арбуз", "lemon": "Лимон",
+    "avocado": "Авокадо", "grapefruit": "Грейпфрут", "lychee": "Личи", "papaya": "Папайя",
+    "dragon fruit": "Питахайя", "date": "Финики", "fig": "Инжир", "guava": "Гуава",
+    "persimmon": "Хурма", "carambola": "Карамбола",
+}
 
 
 def read_json(path):
@@ -37,7 +45,7 @@ def model_classes(names, admitted=()):
         if not key or key in seen:
             raise ValueError(f"Пустое или повторяющееся имя класса: {name!r}")
         seen.add(key)
-        class_id, caption = CORE.get(key, (None, str(name)))
+        class_id, caption = CORE.get(key, (None, FRUIT_CAPTIONS.get(key, str(name))))
         classes.append({"index": index, "id": class_id, "key": key, "name": str(name),
                         "caption": caption, "status": "admitted" if key in admitted else "experimental"})
     return classes

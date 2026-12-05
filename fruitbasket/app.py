@@ -43,8 +43,10 @@ class InferenceClient:
                 "Сервис инференса недоступен. Проверьте готовность модели и локальные веса."
             ) from error
 
-    def predict(self, image, frame_id, profile):
-        return self.request("POST", "/v1/predict", params={"frame_id": frame_id, "profile": profile},
+    def predict(self, image, frame_id, profile, *, live=False, masks=True):
+        return self.request("POST", "/v1/predict",
+                            params={"frame_id": frame_id, "profile": profile,
+                                    "live": live, "masks": masks},
                             content=image, headers={"Content-Type": "image/jpeg"})
 
 
@@ -139,12 +141,12 @@ def create_app(store_factory=default_store):
 
     @application.post("/api/frames")
     def process(profile: str = "core", attempt_id: UUID | None = None, sequence: int = 0,
-                image: bytes = Body(media_type="application/octet-stream")):
+                masks: bool = True, image: bytes = Body(media_type="application/octet-stream")):
         if not 0 < len(image) <= MAX_IMAGE_BYTES:
             raise HTTPException(400, "Выберите JPEG или PNG размером до 12 МБ.")
         try:
             return application.state.captures.process(image, profile_name(profile),
-                                                      str(attempt_id) if attempt_id else None, sequence)
+                                                      str(attempt_id) if attempt_id else None, sequence, masks=masks)
         except CaptureError:
             raise
         except ValueError as error:
@@ -154,6 +156,10 @@ def create_app(store_factory=default_store):
     def frame_image(frame_id: UUID):
         image = application.state.captures.frame(str(frame_id)).image
         return Response(image, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @application.post("/api/frames/{frame_id}/contours")
+    def frame_contours(frame_id: UUID):
+        return application.state.captures.add_contours(str(frame_id))
 
     @application.post("/api/frames/{frame_id}/save")
     def save_manual(frame_id: UUID):

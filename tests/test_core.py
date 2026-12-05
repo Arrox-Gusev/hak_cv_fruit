@@ -8,7 +8,7 @@ from PIL import Image
 
 from fruitbasket.basket import BasketCheck, difference
 from fruitbasket.domain import model_classes, normalize_photo, summarize
-from fruitbasket.predict import FixtureDetector, match_contours, predict_frame
+from fruitbasket.predict import CombinedDetector, FixtureDetector, match_contours, predict_frame
 from fruitbasket.yolo import file_sha256, local_weights, model_settings
 
 
@@ -108,3 +108,23 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(result["contours"], [])
         self.assertIsNone(result["mask_model"])
         self.assertIn("Контуры", result["mask_error"])
+
+    def test_contours_are_skipped_when_the_layer_is_off(self):
+        buffer = io.BytesIO()
+        Image.new("RGB", (80, 60), "green").save(buffer, format="JPEG")
+        segmenter = Mock()
+        result = predict_frame(buffer.getvalue(), "frame", FixtureDetector(), segmenter, masks=False)
+        segmenter.predict.assert_not_called()
+        self.assertEqual(len(result["detections"]), 3)
+        self.assertEqual(result["contours"], [])
+
+    def test_extended_keeps_core_results_and_filters_competing_labels(self):
+        apple = {"key": "apple", "xyxy": [5, 5, 25, 25]}
+        mango = {"key": "mango", "xyxy": [30, 5, 50, 25]}
+        core = Mock(classes=[{"key": "apple"}], identifier={"settings": {"conf": .45}})
+        core.predict.return_value = [apple]
+        extra = Mock(classes=[{"key": "mango"}], identifier={"settings": {"conf": .35}})
+        extra.predict.return_value = [mango, {**apple, "key": "mango"}]
+        image = object()
+        self.assertEqual(CombinedDetector(core, extra).predict(image, conf=.35), [apple, mango])
+        core.predict.assert_called_once_with(image, conf=.35)

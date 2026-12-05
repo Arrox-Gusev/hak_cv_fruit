@@ -1,5 +1,5 @@
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from threading import RLock
 from time import monotonic
@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from .basket import BasketCheck, difference
 from .domain import CORE, digest, normalize_photo, summarize
+from .predict import match_contours
 
 
 class CaptureError(ValueError):
@@ -75,7 +76,7 @@ class Captures:
         with self.lock:
             self.attempts.pop(key, None)
 
-    def process(self, data, profile, attempt_key=None, sequence=0):
+    def process(self, data, profile, attempt_key=None, sequence=0, *, masks=True):
         image, size = normalize_photo(data)
         frame_id = str(uuid4())
         captured_at = datetime.now(timezone.utc)
@@ -90,7 +91,7 @@ class Captures:
                 attempt.touched = self.clock()
                 self.attempts.move_to_end(attempt_key)
         try:
-            result = self.predict(image, frame_id, profile)
+            result = self.predict(image, frame_id, profile, live=attempt is not None, masks=masks)
             if (result["frame_id"] != frame_id or result["sha256"] != digest(image)
                     or size != (result["width"], result["height"])):
                 raise CaptureError("Результат инференса относится к другому кадру.")
@@ -123,6 +124,24 @@ class Captures:
             if frame is None:
                 raise CaptureError("Обработанный кадр истёк. Сделайте новый кадр или повторите загрузку.")
             return frame
+
+    def add_contours(self, frame_id):
+        frame = self.frame(frame_id)
+        if frame.result["mask_model"] is not None:
+            return frame.preview()
+        result = self.predict(frame.image, frame.id, frame.profile, live=frame.source == "camera", masks=True)
+        if (result["frame_id"], result["sha256"], result["width"], result["height"], result["model"]) != (
+            frame.id, frame.result["sha256"], frame.result["width"], frame.result["height"], frame.result["model"],
+        ):
+            raise CaptureError("Модель или кадр изменились. Сделайте снимок заново.")
+        enriched = replace(frame, result={
+            **frame.result, "mask_model": result["mask_model"], "mask_error": result.get("mask_error"),
+            "contours": match_contours(frame.result["detections"], result["contours"]),
+        })
+        with self.lock:
+            if frame_id in self.frames:
+                self.frames[frame_id] = enriched
+        return enriched.preview()
 
     def save_manual(self, frame_id, store):
         key = f"manual:{frame_id}"

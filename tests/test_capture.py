@@ -17,7 +17,7 @@ def sample(color="green", file_format="PNG"):
     return output.getvalue()
 
 
-def fake_inference(image, frame, profile):
+def fake_inference(image, frame, profile, *, live=False, masks=True):
     return predict_frame(image, frame, FixtureDetector())
 
 
@@ -76,11 +76,44 @@ class CaptureTests(unittest.TestCase):
             self.captures.process(sample(), "core", attempt, 9)
 
     def test_mismatched_inference_result_is_rejected(self):
-        def wrong_frame(image, frame, profile):
+        def wrong_frame(image, frame, profile, **kwargs):
             return {**fake_inference(image, frame, profile), "sha256": "wrong"}
 
         with self.assertRaisesRegex(CaptureError, "другому кадру"):
             Captures(wrong_frame).process(sample(), "core")
+
+    def test_photo_and_camera_send_source_and_mask_preference(self):
+        calls = []
+
+        def track_options(image, frame, profile, **options):
+            calls.append(options)
+            return fake_inference(image, frame, profile, **options)
+
+        captures = Captures(track_options)
+        captures.process(sample(), "core", masks=False)
+        attempt = captures.start("core", TARGET, 3, 1)
+        captures.process(sample(), "core", attempt, 1, masks=True)
+        self.assertEqual(calls, [{"live": False, "masks": False}, {"live": True, "masks": True}])
+
+    def test_contours_enrich_the_same_camera_frame_without_recounting(self):
+        def segment(image, frame, profile, *, live, masks):
+            self.assertTrue(live)
+            result = fake_inference(image, frame, profile)
+            if masks:
+                box = result["detections"][0]
+                result["contours"] = [{**box, "polygon": [[3, 6], [9, 6], [9, 24]]}]
+                result["mask_model"] = {"file": "fixture-seg"}
+                result["detections"] = [box]
+            return result
+
+        captures = Captures(segment)
+        attempt = captures.start("core", TARGET, 3, 1)
+        frame = captures.process(sample(), "core", attempt, 1, masks=False)
+        captures.stop(attempt)
+        enriched = captures.add_contours(frame["frame_id"])
+        self.assertEqual(enriched["sha256"], frame["sha256"])
+        self.assertEqual(enriched["counts"], frame["counts"])
+        self.assertEqual(len(enriched["contours"]), 1)
 
     def test_nutrition_uses_user_mass(self):
         card = calculate({"apple": 150, "banana": 100}, TARGET)

@@ -1,0 +1,11 @@
+{
+  "c9a9c23a28644beda249b31c0dbd0747c9531aa3a87803309c754c00375a767c": {
+    "photo_conf": 0.45,
+    "camera_conf": 0.35
+  },
+  "499ccee2169731363de26146d9989942c27f3849f64509e0b5190cbd1c679c19": {
+    "photo_conf": 0.35,
+    "camera_conf": 0.35,
+    "fruit_only": true
+  }
+}
