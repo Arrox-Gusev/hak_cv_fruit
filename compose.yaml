@@ -30,7 +30,7 @@ services:
       interval: 5s
       timeout: 7s
       retries: 3
-      start_period: 30s
+      start_period: 2m
 
   inference:
     build:
@@ -55,7 +55,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 3
-      start_period: 2m
+      start_period: 5m
 
   postgres:
     image: postgres:17
