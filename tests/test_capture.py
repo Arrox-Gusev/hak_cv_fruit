@@ -126,6 +126,14 @@ class CaptureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             calculate({"pear": 100}, TARGET)
 
+    def test_history_can_be_cleared(self):
+        store = Mock()
+        with TestClient(create_app(lambda: store)) as client:
+            response = client.delete("/api/history")
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.content, b"")
+        store.clear_history.assert_called_once_with()
+
     def test_nutrition_references_available_before_calculating_extended_fruits(self):
         snapshot_id = str(uuid4())
         store = Mock()

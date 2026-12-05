@@ -185,6 +185,10 @@ def create_app(store_factory=default_store):
     def history():
         return [serialize(row) for row in store().history()]
 
+    @application.delete("/api/history", status_code=204)
+    def clear_history():
+        store().clear_history()
+
     @application.get("/api/history/{snapshot_id}")
     def detail(snapshot_id: UUID):
         record = lookup(snapshot_id)
@@ -204,7 +208,8 @@ def create_app(store_factory=default_store):
             card = calculate(body.masses, record["counts"])
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
-        store().set_nutrition(str(snapshot_id), card)
+        if not store().set_nutrition(str(snapshot_id), card):
+            raise HTTPException(404, "Снимок не найден.")
         return card
 
     def export(data, filename):
