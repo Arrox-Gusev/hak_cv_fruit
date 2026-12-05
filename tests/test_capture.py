@@ -1,8 +1,12 @@
 import io
 import unittest
+from unittest.mock import Mock
+from uuid import uuid4
 
+from fastapi.testclient import TestClient
 from PIL import Image
 
+from fruitbasket.app import create_app
 from fruitbasket.capture import CaptureError, Captures
 from fruitbasket.domain import digest
 from fruitbasket.nutrition import calculate
@@ -121,3 +125,25 @@ class CaptureTests(unittest.TestCase):
         self.assertIn("fdc.nal.usda.gov", card["portions"]["apple"]["source_url"])
         with self.assertRaises(ValueError):
             calculate({"pear": 100}, TARGET)
+
+    def test_nutrition_references_available_before_calculating_extended_fruits(self):
+        snapshot_id = str(uuid4())
+        store = Mock()
+        store.get.return_value = {
+            "id": snapshot_id, "counts": {"strawberry": 4, "apple": 0}, "nutrition": None,
+        }
+        path = "/api/history/" + snapshot_id
+        with TestClient(create_app(lambda: store)) as client:
+            reference = client.get(path).json()["nutrition_reference"]
+            self.assertEqual(reference["basis_grams"], 100)
+            self.assertEqual(reference["source"], "USDA FoodData Central, SR Legacy")
+            self.assertEqual(set(reference["foods"]), {"strawberry"})
+            strawberry = reference["foods"]["strawberry"]
+            self.assertEqual(strawberry["per_100g"]["kcal"], 32)
+            self.assertIn("/167762/", strawberry["source_url"])
+            self.assertEqual(client.post(path + "/nutrition", json={"masses": {"apple": 100}}).status_code, 400)
+            reply = client.post(path + "/nutrition", json={"masses": {"strawberry": 125.5}})
+            self.assertEqual(reply.status_code, 200)
+            self.assertEqual(reply.json()["totals"]["kcal"], 40.16)
+            self.assertEqual(reply.json()["portions"]["strawberry"]["grams"], 125.5)
+            store.set_nutrition.assert_called_once_with(snapshot_id, reply.json())

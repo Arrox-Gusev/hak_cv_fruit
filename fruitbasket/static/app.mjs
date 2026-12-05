@@ -30,6 +30,11 @@ const sources = {photo: 'Фото', camera: 'Камера', auto: 'Набор с
 const dates = new Intl.DateTimeFormat('ru-RU', {dateStyle: 'short', timeStyle: 'medium'});
 const countsPlural = new Intl.PluralRules('ru');
 const fruitQuantity = {one: 'плод', few: 'плода', many: 'плодов', other: 'плода'};
+const nutritionNumbers = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 2});
+const nutritionFields = [
+  ['kcal', 'Энергия', 'ккал'], ['protein_g', 'Белки', 'г'],
+  ['fat_g', 'Жиры', 'г'], ['carbs_g', 'Углеводы', 'г'],
+];
 
 async function request(url, method = 'GET', body, signal) {
   const headers = {};
@@ -478,24 +483,71 @@ async function refreshHistory() {
   }
 }
 
+function nutrientSummary(values) {
+  return nutritionFields.map(([key, label, unit]) =>
+    (key === 'kcal' ? '' : label + ' ') + nutritionNumbers.format(values[key]) + ' ' + unit).join(' · ');
+}
+
 function displayNutrition(card) {
-  const panel = byId('nutrition-result');
-  panel.hidden = !card;
-  if (!card) {
-    panel.replaceChildren();
-    return;
-  }
-  const {kcal, protein_g, fat_g, carbs_g} = card.totals;
-  panel.replaceChildren(...[
-    ['Энергия', kcal + ' ккал'], ['Белки', protein_g + ' г'],
-    ['Жиры', fat_g + ' г'], ['Углеводы', carbs_g + ' г'],
-  ].map(([name, value]) => {
+  byId('nutrition-result').hidden = !card;
+  byId('nutrition-totals').replaceChildren(...(card ? nutritionFields : []).map(([key, name, unit]) => {
     const cell = document.createElement('div');
     const measure = document.createElement('strong');
-    measure.textContent = value;
+    measure.textContent = nutritionNumbers.format(card.totals[key]) + ' ' + unit;
     cell.append(name, measure);
     return cell;
   }));
+  for (const line of byId('mass-fields').querySelectorAll('.nutrition-portion')) {
+    const portion = card?.portions[line.dataset.key];
+    line.hidden = !portion;
+    line.textContent = portion ? 'На ' + nutritionNumbers.format(portion.grams) + ' г · ' + nutrientSummary(portion) : '';
+  }
+}
+
+function displayNutritionOptions(snapshot) {
+  const reference = snapshot.nutrition_reference;
+  const foods = Object.entries(reference.foods);
+  byId('nutrition').hidden = !foods.length;
+  byId('nutrition-source').textContent = reference.source;
+  byId('mass-fields').replaceChildren(...foods.map(([key, food]) => {
+    const item = document.createElement('article');
+    item.className = 'nutrition-food';
+    const heading = document.createElement('h4');
+    heading.textContent = food.caption;
+    const basis = document.createElement('p');
+    basis.className = 'muted';
+    basis.textContent = 'На ' + reference.basis_grams + ' г · ' + nutrientSummary(food.per_100g);
+    const source = document.createElement('a');
+    Object.assign(source, {href: food.source_url, target: '_blank', rel: 'noreferrer',
+                           title: food.description, textContent: 'Запись USDA №' + food.per_100g.fdc_id});
+    const footer = document.createElement('div');
+    footer.className = 'nutrition-food-controls';
+    const mass = document.createElement('label');
+    mass.textContent = 'Масса, г';
+    const input = document.createElement('input');
+    Object.assign(input, {type: 'number', min: 0, max: 100000, step: 'any', inputMode: 'decimal', name: key,
+                          value: snapshot.nutrition?.portions[key]?.grams ?? ''});
+    input.setAttribute('aria-label', 'Масса в граммах — ' + food.caption);
+    mass.append(input);
+    footer.append(mass, source);
+    const portion = document.createElement('p');
+    portion.className = 'nutrition-portion';
+    portion.dataset.key = key;
+    item.append(heading, basis);
+    if (food.note) {
+      const note = document.createElement('p');
+      note.className = 'muted';
+      note.textContent = food.note;
+      item.append(note);
+    }
+    item.append(footer, portion);
+    return item;
+  }));
+  const missing = Object.keys(snapshot.counts).filter((key) => snapshot.counts[key] > 0 && !reference.foods[key]);
+  const names = missing.map((key) => snapshot.detections.find((box) => box.key === key)?.caption ?? key);
+  notice('nutrition-unavailable', names.length ? 'Нет справочных значений КБЖУ для этих плодов — ' + names.join(', ') : '');
+  displayNutrition(snapshot.nutrition);
+  notice('nutrition-error', '');
 }
 
 let detailRequest = 0;
@@ -516,19 +568,7 @@ async function openSnapshot(id) {
     byId('detail-model').textContent = 'Модель ' + result.model.file + (result.model.sha256 ? ' · ' + result.model.sha256.slice(0, 12) : ' · имитация');
     byId('masks').disabled = !(result.contours.length || appConfig.profiles[profile.value]?.has_masks);
     draw(byId('detail-overlay'), result);
-    const keys = appConfig.nutrition_keys.filter((key) => result.counts[key] > 0);
-    byId('nutrition').hidden = !keys.length;
-    byId('mass-fields').replaceChildren(...keys.map((key) => {
-      const label = document.createElement('label');
-      label.textContent = appConfig.core.find((fruit) => fruit.key === key).caption;
-      const input = document.createElement('input');
-      Object.assign(input, {type: 'number', min: 0, max: 100000, step: 'any', name: key,
-                            value: result.nutrition?.portions[key]?.grams ?? ''});
-      label.append(input);
-      return label;
-    }));
-    displayNutrition(result.nutrition);
-    notice('nutrition-error', '');
+    displayNutritionOptions(result);
   } catch (error) {
     if (generation === detailRequest) notice('history-status', error.message, true);
   }
@@ -647,6 +687,10 @@ async function bind() {
       notice('scan-status', 'Кадр сохранён.');
       await refreshHistory();
       await openSnapshot(saved.id);
+      const link = document.createElement('a');
+      link.href = '#history';
+      link.textContent = 'Открыть снимок и КБЖУ';
+      byId('scan-status').append(' ', link);
     } catch (error) { notice('scan-status', error.message, true); }
   });
   for (const id of ['boxes', 'masks']) byId(id).addEventListener('change', () => {
@@ -668,9 +712,14 @@ async function bind() {
     const id = selected.id;
     const masses = Object.fromEntries([...new FormData(event.currentTarget)]
       .filter(([, value]) => value !== '').map(([key, value]) => [key, Number(value)]));
+    if (!Object.keys(masses).length) {
+      notice('nutrition-error', 'Введите массу хотя бы одного вида фруктов.', true);
+      return;
+    }
     try {
       const card = await request('/api/history/' + id + '/nutrition', 'POST', {masses});
       if (selected.id === id) {
+        selected.nutrition = card;
         displayNutrition(card);
         notice('nutrition-error', '');
       }
