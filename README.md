@@ -13,26 +13,34 @@
 
 ## Запуск через Docker Compose
 
-Положите обученный **best.pt** в **weights/best.pt**. Для воспроизведения рабочей точки из validation положите **frozen.json** в **weights/frozen.json**, затем добавьте в **.env** строку **INFERENCE_FROZEN=/models/frozen.json**. Приложение использует хеш и параметры из этого файла. В стандартной конфигурации сохраняется порог 0,25 из **config/baseline.json**.
+Откройте PowerShell в корне проекта при работающем Docker Desktop. Скопируйте **best.pt** в **weights/best.pt**, если он уже у вас есть. Команды извлечения и проверенные источники описаны в [перечне весов](WEIGHTS.md). Для настройки портов, пароля или профилей можно скопировать `.env.example` в `.env`.
 
 ~~~powershell
-Copy-Item .env.example .env
-New-Item -ItemType Directory -Force weights
-docker compose up -d --wait postgres
-docker compose build app inference
-docker compose run --rm app alembic upgrade head
-docker compose up -d app inference
+docker compose up -d --build --wait
 ~~~
 
-Откройте **http://localhost:8000**. Первый build устанавливает зависимости и получает образы. На хост публикуется порт **app** на loopback. PostgreSQL хранит данные в томе **fruit_data**. Значения пароля в примере предназначены для локального запуска. При изменении пароля обновите также **DATABASE_URL** и URL-кодируйте специальные символы в пароле.
+Откройте [Фруктовую корзину](http://localhost:8000). Первый запуск получает образы и зависимости. PostgreSQL проходит проверку готовности, сервис `migrate` применяет Alembic и завершается с кодом 0, затем запускается `app`. На хосте доступен порт `app` на loopback. PostgreSQL хранит данные в томе `fruit_data`. При изменении пароля обновите также `DATABASE_URL` и URL-кодируйте специальные символы в пароле.
 
-Для внешнего PostgreSQL укажите **DATABASE_URL** с адресом, доступным из контейнера, и выполняйте команды отдельно.
+Проверка сервисов и модели:
 
 ~~~powershell
-docker compose build app inference
-docker compose run --rm --no-deps app alembic upgrade head
-docker compose up -d --no-deps app inference
+docker compose ps -a
+Invoke-RestMethod http://localhost:8000/ready
+Invoke-RestMethod http://localhost:8000/api/config
 ~~~
+
+`/ready` проверяет схему PostgreSQL. В `/api/config` видны загруженная модель, поддерживаемые классы и причины недоступности. `/health` проверяет PostgreSQL и готовность основной модели. Без весов доступны сайт, история и экспорт. Docker проверяет живость inference через `/live`, готовность распознавания отражает его отдельный `/ready`.
+
+### Замена модели
+
+Положите совместимый Ultralytics `.pt` на место `weights/best.pt`. Чекпойнт должен содержать все четыре базовых класса. Дополнительные классы доступны через профиль расширения.
+
+~~~powershell
+docker compose up -d --force-recreate inference
+Invoke-RestMethod http://localhost:8000/api/config
+~~~
+
+`frozen.json` рядом с весами применяется автоматически при совпадении SHA-256. Переменная `INFERENCE_FROZEN` задаёт другой путь внутри контейнера. Если хеш различается, сервис выводит предупреждение и использует `config/baseline.json` с порогом 0,25. Для строгого режима задайте `INFERENCE_STRICT=1`. Официальный пакетный прогон использует `--official --frozen`.
 
 Для камеры на телефоне откройте **app** через доступный телефону HTTPS-адрес с доверенным сертификатом и прокси к **app**. Браузеры разрешают захват на localhost и в защищённом контексте. Камера запрашивается после нажатия кнопки. Для телефона по умолчанию запрашивается задняя камера, если доступно несколько устройств, их можно переключать.
 
@@ -60,14 +68,14 @@ $env:INFERENCE_URL = 'http://127.0.0.1:8001'
 python -m uvicorn fruitbasket.app:create_app --factory --host 127.0.0.1 --port 8000
 ~~~
 
-Если **frozen.json** ещё отсутствует, оставьте **INFERENCE_FROZEN** пустой переменной для базовой конфигурации. Файл инференса можно задать отдельно через **INFERENCE_CONFIG**. Для диагностики **GET /health** показывает готовность модели и PostgreSQL. При остановке inference сохранённая история и экспорт доступны через работающий app и PostgreSQL.
+Файл параметров по умолчанию можно задать отдельно через **INFERENCE_CONFIG**. Для диагностики **GET /health** показывает готовность модели и PostgreSQL. При остановке inference сохранённая история и экспорт доступны через работающий app и PostgreSQL.
 
 ## Пятиминутная защита
 
 1. Нажмите **Загрузить фото** и выберите JPEG. Покажите рамки, класс, уверенность и четыре счётчика. При желании нажмите **Сохранить кадр**.
 2. Задайте цель, например 2 яблока, 3 банана, 1 грушу и 0 апельсинов. Включите камеру и положите в кадр неполный набор. Покажите недостачу, затем кратко положите лишний фрукт, чтобы показать избыток.
 3. Соберите точный состав и удерживайте его перед камерой. По умолчанию нужны минимум три обработанных кадра и секунда между первым и последним точным совпадением. После «Набор собран» подержите корзину в кадре ещё несколько секунд и покажите, что подтверждение одно.
-4. Нажмите **Открыть подтверждение**. Покажите снимок, счёт, состав и модель. Скачайте JSON записи или всей истории. Изображение хранится в PostgreSQL, экспорт ссылается на него через **image_url** и содержит его SHA-256.
+4. Нажмите **Открыть подтверждение**. Покажите снимок, счёт, состав и модель. Скачайте JSON записи или всей истории. История также экспортируется в CSV. Изображение хранится в PostgreSQL, экспорт ссылается на него через **image_url** и содержит его SHA-256.
 5. При наличии времени введите массы съедобных частей в КБЖУ и сохраните расчёт. Справочные значения на 100 г записаны локально, результат и ссылки на продукты входят в JSON. [USDA FoodData Central](https://fdc.nal.usda.gov/)
 
 Изменение камеры, режима, цели или окна устойчивости начинает новую попытку. Кнопка **Новая проверка** сохраняет параметры цели и повторно разрешает автоснимок. **Рамки** и **Контуры** меняют отображение. Маски появляются после подключения сегментационных весов и не участвуют в основном подсчёте.
@@ -97,7 +105,7 @@ python -m uvicorn fruitbasket.app:create_app --factory --host 127.0.0.1 --port 8
 3. Включите **RUN_FULL_AUDIT**, чтобы прочитать и проверить кадры и пересечения. При отсутствующей или частичной разметке исправьте корпус до обучения. В версии, описанной в ТЗ, заявлено 3528 train, 295 val и 79 Kitchen. Используйте фактический отчёт подключённой версии для протокола защиты.
 4. Для запуска включите GPU в настройках Kaggle и подготовьте окружение с **ultralytics==8.3.228**. При наличии локального набора wheel используйте **pip install --no-index --find-links /kaggle/input/… ultralytics==8.3.228** вручную. **RUN_SMOKE** запускает один epoch в отдельной папке. Затем снимите его и включите **RUN_TRAIN**. Базовый детектор YOLO11n запускается при 640 px, seed 42, максимум 60 эпох и patience 12. Отключены AMP-проверка стороннего чекпойнта, автозагрузка шрифтов, автоустановка и интеграции отслеживания.
 5. После обучения снимите **RUN_TRAIN**, включите **RUN_VAL** и выполните ячейку оценки. Она подберёт порог уверенности, зафиксирует SHA-256 и сформирует **validation/frozen.json**. Для внешней проверки укажите проверенный Kitchen-каталог, если его путь отсутствует в YAML, и включите **RUN_KITCHEN**. Для отдельного порядка индексов задайте **KITCHEN_LABEL_YAML**. Kitchen оценивает только яблоки и апельсины. У груши и банана отдельной оценки Kitchen нет.
-6. Возьмите из **/kaggle/working/baseline** файл **best.pt**, из **/kaggle/working/validation** файл **frozen.json**, положите их в **weights/** и включите **INFERENCE_FROZEN**. Сохраняются конфигурация, компактный лог, CSV эпох, метрики и до восьми небольших диагностических кадров. Исходные изображения продолжают читаться из **/kaggle/input**.
+6. Возьмите из **/kaggle/working/baseline** файл **best.pt**, из **/kaggle/working/validation** файл **frozen.json** и положите их в **weights/**. Сохраняются конфигурация, компактный лог, CSV эпох, метрики и до восьми небольших диагностических кадров. Исходные изображения читаются из **/kaggle/input**.
 7. Для организаторского прогона зафиксируйте **best.pt** и **frozen.json** до просмотра теста. Укажите **ORGANIZER_IMAGES**, включите **RUN_ORGANIZER**. JSONL содержит строку для каждого изображения, включая пустые предсказания и помеченные ошибки чтения. Метрики отмечены **not_evaluated**.
 
 После baseline запустите **EXPERIMENT** отдельно. Сравните 640 и 800 на одном validation при пропусках мелких или перекрытых объектов, затем отдельным прогоном IoU NMS 0,65 и 0,75. При наличии ресурсов сравните YOLO11n и YOLO11s. Для срезов используйте теги **banana_bunch**, **indoor_pear**, **similar_citrus**, **packaging**, **screen**, **background**, а также автоматически вычисляемые **multiple_bananas**, **overlapping_boxes**, **empty_annotation**. При отсутствии размеченного среза он отсутствует в отчёте. Сравните exact count, MAE и задержку до переноса новой конфигурации в приложение.
@@ -118,7 +126,8 @@ python -m tools.ml audit --root data/fruit-4-class-dataset --data data/fruit-4-c
 python -m tools.ml train --data data/fruit-4-class-dataset/detect/data.yaml --weights weights/yolo11n.pt --device cpu --smoke --output runs/smoke
 python -m tools.ml evaluate --data data/fruit-4-class-dataset/detect/data.yaml --weights weights/best.pt --select-threshold --output runs/validation
 python -m tools.ml evaluate --data data/fruit-4-class-dataset/detect/data.yaml --weights weights/best.pt --split kitchen --images data/Kitchen/images --frozen runs/validation/frozen.json --output runs/kitchen
-python -m tools.ml predict --images data/organizer --weights weights/best.pt --frozen runs/validation/frozen.json --output runs/organizer/predictions.jsonl
+python -m tools.ml predict --images data/photos --weights weights/best.pt --output runs/predictions.json
+python -m tools.ml predict --official --images data/organizer --weights weights/best.pt --frozen weights/frozen.json --output runs/organizer/predictions.jsonl
 ~~~
 
 ## Тесты и статус
@@ -137,17 +146,8 @@ $env:TEST_DATABASE_URL = 'postgresql+psycopg://fruit:YOUR_PASSWORD@127.0.0.1:543
 python -m unittest discover -s tests -p test_postgres.py -v
 ~~~
 
-В Codex пройдены лёгкие тесты PNG и JPEG с EXIF, ID, счёта, недостачи и избытка, устойчивости, пустого заказа, привязки и единственного автокадра с детерминированным ответом. Проверены сериализация запросов камеры и отбрасывание устаревшего кадра, аудит мини-датасета, формулы метрик и хеш чекпойнта. Предпросмотр ноутбука выполнен на двух синтетических кадрах. Живая камера браузера в двухсервисной конфигурации с имитацией требует ручного прогона. Для камеры с реальными весами, обучения и метрик качества нужны входы Kaggle. Интеграция PostgreSQL пропущена в окружении без **TEST_DATABASE_URL** и установленного FastAPI/SQLAlchemy. Workflow **Light tests** запускается вручную из Actions и использует только лёгкие зависимости.
+Лёгкие тесты используют детерминированный ответ модели и проверяют JPEG/PNG, ориентацию, классы, сопоставление контуров, смену весов, устойчивость счёта и привязку снимка. Тест камеры в Node проверяет один запрос в работе и отбрасывание устаревшего результата. Workflow **Light tests** запускается вручную из Actions и использует только лёгкие зависимости. Сравнение реальных весов на локальных кадрах описано отдельно. [Перечень весов и результаты](WEIGHTS.md)
 
 ## Git
 
-Рабочая ветка **codex/fruit-basket**. Когда известен адрес существующего репозитория и разрешён push, проверьте remote и состав коммита.
-
-~~~powershell
-git remote -v
-git ls-tree -r --name-only HEAD
-git remote add origin 'https://github.com/OWNER/REPO.git'
-git push -u origin codex/fruit-basket
-~~~
-
-Для draft PR нужна существующая базовая ветка на GitHub. В описании PR перечислите реализованные сценарии, прошедшие проверки и ручные этапы Kaggle.
+Рабочая ветка **main**. Веса, датасеты, файлы окружения, снимки и результаты обучения хранятся локально. [Репозиторий GitHub](https://github.com/Arrox-Gusev/hak_cv_fruit)
