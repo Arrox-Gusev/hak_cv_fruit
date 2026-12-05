@@ -10,7 +10,7 @@
   color-scheme: light;
   font-family: Manrope, system-ui, sans-serif;
   color: #233226;
-  background: #f2f3ea;
+  background: #e8efdf;
   --ink: #233226;
   --muted: #536452;
   --surface: #fbfcf4;
@@ -24,7 +24,12 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { scroll-padding-top: 85px; }
-body { margin: 0; background: radial-gradient(ellipse 57% 37rem at 73% 0%, #e8edd7, transparent), #f2f3ea; }
+body {
+  min-height: 100vh;
+  margin: 0;
+  background: radial-gradient(ellipse 44rem 37rem at 12% 0%, #f7edcf, transparent),
+              linear-gradient(135deg, #f6f4e6 12%, #e9f0dc 63%, #dce9d9);
+}
 a { color: var(--green); text-underline-offset: .22em; }
 button, input, select { font: inherit; }
 :focus-visible { outline: 3px solid #66913a; outline-offset: 3px; }
