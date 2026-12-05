@@ -407,7 +407,6 @@ async function bind() {
   window.setInterval(() => {
     if (appConfig.errors?.connection) refreshModelStatus();
   }, 5000);
-  await refreshHistory();
   profile.addEventListener('change', () => {
     ++viewGeneration;
     preview = lastResult = null;
@@ -461,6 +460,7 @@ async function bind() {
     } catch (error) { notice('nutrition-result', error.message, true); }
   });
   window.addEventListener('pagehide', stopCamera);
+  await refreshHistory();
 }
 
 bind().catch((error) => notice('model-status', error.message, true));
