@@ -24,10 +24,12 @@ const lateFrame = byId('late-frame');
 const lateOverlay = byId('late-overlay');
 const maskToggle = byId('masks');
 const stage = byId('preview').parentElement;
-const colors = ['#91df44', '#ffdc4b', '#86d6ff', '#ff975e'];
+const colors = ['#f6ad9c', '#ffe38c', '#d4ee95', '#ffc188'];
 const fruitLabels = {apple: 'Яблоко', banana: 'Банан', pear: 'Груша', orange: 'Апельсин'};
 const sources = {photo: 'Фото', camera: 'Камера', auto: 'Набор собран'};
 const dates = new Intl.DateTimeFormat('ru-RU', {dateStyle: 'short', timeStyle: 'medium'});
+const countsPlural = new Intl.PluralRules('ru');
+const fruitQuantity = {one: 'плод', few: 'плода', many: 'плодов', other: 'плода'};
 
 async function request(url, method = 'GET', body, signal) {
   const headers = {};
@@ -51,13 +53,19 @@ function notice(id, message, error = false) {
 }
 
 function writeCounts(result) {
+  const total = byId('detected-total');
+  total.hidden = !result;
+  if (result) {
+    const value = Object.values(result.counts).reduce((sum, count) => sum + count, 0);
+    total.textContent = value + ' ' + fruitQuantity[countsPlural.select(value)];
+  }
   for (const row of counts.children) {
     const count = result?.counts[row.dataset.key] ?? 0;
     const delta = count - Number(row.querySelector('input').value);
-    row.querySelector('strong').textContent = result ? count : '–';
+    row.querySelector('strong').textContent = result ? count : '—';
     const badge = row.querySelector('.delta');
     badge.dataset.sign = !result ? '' : delta > 0 ? 'extra' : delta < 0 ? 'short' : 'match';
-    badge.textContent = !result ? '–' : delta > 0 ? 'Лишние ' + delta : delta < 0 ? 'Не хватает ' + -delta : 'Точно';
+    badge.textContent = !result ? '—' : delta > 0 ? 'Лишние ' + delta : delta < 0 ? 'Не хватает ' + -delta : 'Точно';
   }
   const extra = byId('extra-counts');
   const registry = result?.classes ?? appConfig.profiles[profile.value]?.classes
@@ -74,7 +82,7 @@ function writeCounts(result) {
     name.textContent = fruit.caption;
     if (fruit.status === 'experimental') name.title = 'Экспериментальный класс';
     const value = document.createElement('strong');
-    value.textContent = result?.counts[fruit.key] ?? '–';
+    value.textContent = result?.counts[fruit.key] ?? '—';
     const item = document.createElement('span');
     item.className = 'fruit-chip';
     item.append(name, value);
@@ -103,9 +111,26 @@ function configureCounts() {
     const input = document.createElement('input');
     Object.assign(input, {id: name.htmlFor, type: 'number', min: 0, max: 999, value: 0, required: true});
     input.addEventListener('input', () => resetAttempt());
+    const stepper = document.createElement('div');
+    stepper.className = 'stepper';
+    const quantityButton = (step, symbol, action) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = symbol;
+      button.setAttribute('aria-label', action + ': ' + fruit.caption.toLowerCase());
+      button.addEventListener('click', () => {
+        const current = input.valueAsNumber;
+        const next = Math.max(0, Math.min(999, (Number.isFinite(current) ? current : 0) + step));
+        if (next === current) return;
+        input.value = next;
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+      });
+      return button;
+    };
+    stepper.append(quantityButton(-1, '−', 'Уменьшить цель'), input, quantityButton(1, '+', 'Увеличить цель'));
     const badge = document.createElement('span');
     badge.className = 'delta';
-    row.append(name, input, document.createElement('strong'), badge);
+    row.append(name, stepper, document.createElement('strong'), badge);
     counts.append(row);
   }
 }
@@ -114,13 +139,13 @@ function draw(canvas, result) {
   canvas.width = result.width;
   canvas.height = result.height;
   const ctx = canvas.getContext('2d');
-  const scale = Math.max(1, result.width / 640);
-  ctx.lineWidth = 2.5 * scale;
-  ctx.font = 'bold ' + Math.max(12, 15 * scale) + 'px system-ui';
+  const scale = Math.max(.55, result.width / (canvas.clientWidth || 640));
+  ctx.lineWidth = 1.55 * scale;
+  ctx.font = '750 ' + 11.5 * scale + 'px Manrope, system-ui, sans-serif';
   const colorFor = (box) => colors[((box.id ?? box.index + 1) - 1) % colors.length];
   if (byId('masks').checked) for (const box of result.contours) {
     ctx.strokeStyle = colorFor(box);
-    ctx.fillStyle = colorFor(box) + '44';
+    ctx.fillStyle = colorFor(box) + '37';
     ctx.beginPath();
     for (const [x, y] of box.polygon) ctx.lineTo(x, y);
     ctx.closePath();
@@ -129,17 +154,27 @@ function draw(canvas, result) {
   }
   if (byId('boxes').checked) for (const box of result.detections) {
     const [x1, y1, x2, y2] = box.xyxy;
+    if (x2 <= x1 || y2 <= y1) continue;
     const color = colorFor(box);
     const label = (fruitLabels[box.key] ?? box.caption) + ' ' + Math.round(box.confidence * 100) + '%';
-    const top = Math.max(0, y1 - 20 * scale);
-    const labelWidth = Math.min(result.width, ctx.measureText(label).width + 8 * scale);
+    const badgeHeight = 21 * scale;
+    const top = Math.max(0, y1 - badgeHeight - 3 * scale);
+    const labelWidth = Math.min(result.width, ctx.measureText(label).width + 18 * scale);
     const left = Math.max(0, Math.min(x1, result.width - labelWidth));
     ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(x1, y1, x2 - x1, y2 - y1, 5 * scale);
+    ctx.stroke();
+    ctx.fillStyle = '#15261feb';
+    ctx.beginPath();
+    ctx.roundRect(left, top, labelWidth, badgeHeight, 5 * scale);
+    ctx.fill();
     ctx.fillStyle = color;
-    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
-    ctx.fillRect(left, top, labelWidth, 20 * scale);
-    ctx.fillStyle = '#111b12';
-    ctx.fillText(label, left + 4 * scale, top + 15 * scale, labelWidth - 7 * scale);
+    ctx.beginPath();
+    ctx.arc(left + 6 * scale, top + badgeHeight / 2, 2.1 * scale, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.fillStyle = '#f5fae9';
+    ctx.fillText(label, left + 11 * scale, top + 14 * scale, Math.max(1, labelWidth - 13 * scale));
   }
 }
 
@@ -342,7 +377,8 @@ function stopCamera(retainFrame = true) {
   byId('empty').hidden = Boolean(preview);
   byId('switch-label').hidden = true;
   byId('restart').disabled = true;
-  byId('camera').textContent = 'Включить камеру';
+  byId('camera-label').textContent = 'Включить камеру';
+  byId('camera').dataset.active = 'false';
   byId('camera').disabled = false;
   notice('basket-status', 'Задайте цель и включите камеру.');
   if (lastCameraFrame) {
@@ -380,7 +416,8 @@ async function startCamera(deviceId) {
     await video.play();
     if (generation !== cameraGeneration) return;
     byId('empty').hidden = true;
-    byId('camera').textContent = 'Остановить камеру';
+    byId('camera-label').textContent = 'Остановить камеру';
+    byId('camera').dataset.active = 'true';
     byId('camera').disabled = false;
     byId('restart').disabled = false;
     notice('scan-status', '');
@@ -415,7 +452,22 @@ async function refreshHistory() {
     byId('history-list').replaceChildren(...history.map((item) => {
       const li = document.createElement('li');
       const button = document.createElement('button');
-      button.textContent = sources[item.source] + ' · ' + dates.format(new Date(item.captured_at));
+      button.type = 'button';
+      button.dataset.snapshotId = item.id;
+      button.setAttribute('aria-pressed', String(selected?.id === item.id));
+      const thumbnail = document.createElement('img');
+      thumbnail.src = item.image_url;
+      thumbnail.alt = '';
+      thumbnail.loading = 'lazy';
+      thumbnail.className = 'history-thumb';
+      const label = document.createElement('span');
+      label.className = 'history-entry';
+      const source = document.createElement('strong');
+      source.textContent = sources[item.source];
+      const time = document.createElement('small');
+      time.textContent = dates.format(new Date(item.captured_at));
+      label.append(source, time);
+      button.append(thumbnail, label);
       button.addEventListener('click', () => openSnapshot(item.id));
       li.append(button);
       return li;
@@ -427,9 +479,23 @@ async function refreshHistory() {
 }
 
 function displayNutrition(card) {
-  if (!card) { byId('nutrition-result').textContent = ''; return; }
-  const t = card.totals;
-  byId('nutrition-result').textContent = t.kcal + ' ккал · Б ' + t.protein_g + ' г · Ж ' + t.fat_g + ' г · У ' + t.carbs_g + ' г';
+  const panel = byId('nutrition-result');
+  panel.hidden = !card;
+  if (!card) {
+    panel.replaceChildren();
+    return;
+  }
+  const {kcal, protein_g, fat_g, carbs_g} = card.totals;
+  panel.replaceChildren(...[
+    ['Энергия', kcal + ' ккал'], ['Белки', protein_g + ' г'],
+    ['Жиры', fat_g + ' г'], ['Углеводы', carbs_g + ' г'],
+  ].map(([name, value]) => {
+    const cell = document.createElement('div');
+    const measure = document.createElement('strong');
+    measure.textContent = value;
+    cell.append(name, measure);
+    return cell;
+  }));
 }
 
 let detailRequest = 0;
@@ -439,6 +505,9 @@ async function openSnapshot(id) {
     const result = await request('/api/history/' + id);
     if (generation !== detailRequest) return;
     selected = result;
+    for (const button of byId('history-list').querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.snapshotId === id));
+    }
     byId('detail').hidden = false;
     byId('detail-title').textContent = sources[result.source] + ' · ' + dates.format(new Date(result.captured_at));
     byId('detail-image').src = result.image_url;
@@ -459,6 +528,7 @@ async function openSnapshot(id) {
       return label;
     }));
     displayNutrition(result.nutrition);
+    notice('nutrition-error', '');
   } catch (error) {
     if (generation === detailRequest) notice('history-status', error.message, true);
   }
@@ -546,6 +616,23 @@ async function bind() {
     photoFile = file;
     void submitPhoto(file);
   });
+  byId('scan-example').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    const generation = viewGeneration;
+    button.disabled = true;
+    try {
+      const response = await fetch('/assets/scanner-example.jpg');
+      if (!response.ok) throw new Error('Не удалось загрузить фото для примера.');
+      const file = await response.blob();
+      if (generation !== viewGeneration) return;
+      photoFile = file;
+      await submitPhoto(file);
+    } catch (error) {
+      if (generation === viewGeneration) notice('scan-status', error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
   byId('camera').addEventListener('click', () => stream ? stopCamera() : startCamera());
   byId('devices').addEventListener('change', (event) => startCamera(event.target.value));
   byId('restart').addEventListener('click', resetAttempt);
@@ -583,11 +670,31 @@ async function bind() {
       .filter(([, value]) => value !== '').map(([key, value]) => [key, Number(value)]));
     try {
       const card = await request('/api/history/' + id + '/nutrition', 'POST', {masses});
-      if (selected.id === id) displayNutrition(card);
-    } catch (error) { notice('nutrition-result', error.message, true); }
+      if (selected.id === id) {
+        displayNutrition(card);
+        notice('nutrition-error', '');
+      }
+    } catch (error) {
+      if (selected.id === id) notice('nutrition-error', error.message, true);
+    }
   });
   window.addEventListener('pagehide', () => stopCamera(false));
   await refreshHistory();
 }
 
+function updateNavigation() {
+  const showingHistory = window.location.hash === '#history';
+  const active = showingHistory ? '#history' : '#studio';
+  if (showingHistory && (stream || byId('camera').disabled)) stopCamera();
+  byId('studio').hidden = showingHistory;
+  byId('history').hidden = !showingHistory;
+  for (const link of document.querySelectorAll('.top nav a')) {
+    if (link.hash === active) link.setAttribute('aria-current', 'location');
+    else link.removeAttribute('aria-current');
+  }
+  window.scrollTo(0, 0);
+}
+
+window.addEventListener('hashchange', updateNavigation);
+updateNavigation();
 bind().catch((error) => notice('model-status', error.message, true));
