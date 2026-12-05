@@ -197,7 +197,7 @@ def notebook():
                 if RUN_ORGANIZER:
                     if not ORGANIZER_IMAGES:
                         raise ValueError('Подключите организаторский набор и задайте ORGANIZER_IMAGES.')
-                    run('predict', '--weights', checkpoint, '--device', DEVICE, '--frozen', frozen,
+                    run('predict', '--official', '--weights', checkpoint, '--device', DEVICE, '--frozen', frozen,
                         '--images', input_path(ORGANIZER_IMAGES), '--output', WORK / 'organizer/predictions.jsonl')
                 """),
                 cell("markdown", """

@@ -4,6 +4,8 @@ from importlib import metadata
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .domain import read_json
+
 ULTRALYTICS_VERSION = "8.3.228"
 _config_dir = None
 
@@ -63,3 +65,26 @@ def file_sha256(path):
 
     with open(path, "rb") as source:
         return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def model_settings(weights, defaults, frozen_path=None, *, strict=False):
+    path = Path(frozen_path) if frozen_path else weights.with_name("frozen.json")
+    if not (strict or frozen_path or path.is_file()):
+        return defaults, None
+    try:
+        frozen = read_json(path)
+        if frozen["sha256"] != file_sha256(weights):
+            raise ValueError("SHA-256 весов и frozen.json различается.")
+        cfg = frozen["config"]
+        for key in ("conf", "nms_iou"):
+            if not 0 < cfg[key] <= 1:
+                raise ValueError(f"Некорректный параметр {key}.")
+        for key in ("imgsz", "max_det"):
+            if type(cfg[key]) is not int or cfg[key] <= 0:
+                raise ValueError(f"Некорректный параметр {key}.")
+        return {**defaults, **cfg}, None
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        message = f"{path.name}: {error}"
+        if strict:
+            raise ValueError(message) from error
+        return defaults, f"{message} Используются настройки по умолчанию."

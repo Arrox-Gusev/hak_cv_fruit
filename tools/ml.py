@@ -13,7 +13,7 @@ from PIL import Image, ImageOps
 
 from fruitbasket.domain import CORE, ROOT, model_classes, normalized_jpeg, read_json
 from fruitbasket.predict import Detector
-from fruitbasket.yolo import file_sha256, local_weights, load_model
+from fruitbasket.yolo import file_sha256, local_weights, load_model, model_settings
 from tools.dataset import (audit, image_files, image_metadata, label_for, load_yaml, paint, read_dataset,
                            sanitized_yaml, series_rows, targets)
 from tools.metrics import average_precision, choose_threshold, errors_for, iou, measure
@@ -239,20 +239,27 @@ def verify_freeze(path, weights, proposed=None):
 
 def predict_batch(args):
     weights = local_weights(args.weights)
-    config = verify_freeze(args.frozen, weights)
-    detector = Detector(weights, config, CORE, args.device)
+    if args.official and not args.frozen:
+        raise ValueError("Официальный прогон требует заранее зафиксированный --frozen.")
+    config, warning = model_settings(weights, baseline(args.config), args.frozen, strict=bool(args.frozen))
+    if warning:
+        logging.warning("%s", warning)
+    detector = Detector(weights, config, CORE, args.device, task=("detect", "segment"), allowed=CORE)
     require_classes(detector.classes)
     paths = image_files(args.images)
     if not paths:
         raise ValueError(f"Нет изображений в {args.images}.")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("w", encoding="utf-8") as output:
-        for path in paths:
+        json_array = args.output.suffix.lower() == ".json"
+        if json_array:
+            output.write("[\n")
+        for index, path in enumerate(paths):
             name = path.relative_to(args.images).as_posix()
             try:
                 image, original_size = open_image(path)
             except (OSError, ValueError, Image.DecompressionBombError):
-                row = {"image": name, "status": "unreadable", "predictions": []}
+                row = {"image": name, "status": "unreadable", "predictions": [], "counts": None}
             else:
                 predictions = detector.predict(image)
                 counts = Counter(item["key"] for item in predictions)
@@ -260,10 +267,16 @@ def predict_batch(args):
                 scale = (width / image.width, height / image.height)
                 for box in predictions:
                     box["xyxy"] = [value * scale[index % 2] for index, value in enumerate(box["xyxy"])]
+                    if box["polygon"]:
+                        box["polygon"] = [[x * scale[0], y * scale[1]] for x, y in box["polygon"]]
                 row = {"image": name, "status": "ok",
                        "width": width, "height": height, "frame_width": image.width, "frame_height": image.height,
                        "predictions": predictions, "counts": {key: counts[key] for key in CORE}}
-            output.write(json.dumps(row, ensure_ascii=False) + "\n")
+            if json_array and index:
+                output.write(",\n")
+            output.write(json.dumps(row, ensure_ascii=False) + ("" if json_array else "\n"))
+        if json_array:
+            output.write("\n]\n")
     dump(args.output.with_suffix(".manifest.json"), {"frames": len(paths), "model": detector.identifier,
                                                        "config": config, "metrics": "not_evaluated"})
 
@@ -303,8 +316,11 @@ def parser():
             command.add_argument("--select-threshold", action="store_true")
     prediction = commands.add_parser("predict")
     prediction.set_defaults(handler=predict_batch)
-    for name in ("weights", "frozen", "images", "output"):
+    for name in ("weights", "images", "output"):
         prediction.add_argument("--" + name, type=Path, required=True)
+    prediction.add_argument("--config", type=Path, default=ROOT / "config/baseline.json")
+    prediction.add_argument("--frozen", type=Path)
+    prediction.add_argument("--official", action="store_true")
     prediction.add_argument("--device", default="cpu")
     return cli
 

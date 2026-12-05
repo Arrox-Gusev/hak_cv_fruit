@@ -1,4 +1,5 @@
 import os
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from pickle import UnpicklingError
@@ -9,10 +10,11 @@ from PIL import UnidentifiedImageError
 
 from .domain import CORE, MAX_IMAGE_BYTES, ROOT, model_classes, read_json
 from .predict import Detector, FixtureDetector, predict_frame
-from .yolo import file_sha256, local_weights
+from .yolo import local_weights, model_settings
 
 MODEL_LOAD_ERRORS = (ValueError, RuntimeError, OSError, ImportError, KeyError,
                      UnpicklingError, EOFError, AttributeError, TypeError)
+logger = logging.getLogger("uvicorn.error")
 
 
 def load_profiles():
@@ -27,29 +29,35 @@ def load_profiles():
     }
     profiles = {}
     errors = {}
-    frozen_path = os.getenv("INFERENCE_FROZEN")
+    warnings = {}
     for profile, (detector_path, segmenter_path) in paths.items():
         if not detector_path:
             continue
         try:
             weights = local_weights(detector_path)
             profile_params = params
-            if profile == "core" and frozen_path:
-                frozen = read_json(frozen_path)
-                if frozen["sha256"] != file_sha256(weights):
-                    raise ValueError("SHA-256 основного детектора не совпадает с INFERENCE_FROZEN.")
-                profile_params = frozen["config"]
-            detector = Detector(weights, profile_params, admission.get(profile, []), device)
+            allowed = CORE if profile == "core" else None
+            if profile == "core":
+                profile_params, warning = model_settings(
+                    weights, params, os.getenv("INFERENCE_FROZEN"), strict=os.getenv("INFERENCE_STRICT") == "1",
+                )
+                if warning:
+                    warnings[profile] = warning
+                    logger.warning("%s", warning)
+            detector = Detector(weights, profile_params, admission.get(profile, []), device,
+                                task=("detect", "segment"), allowed=allowed)
             if profile == "core" and ({item["key"] for item in detector.classes} != set(CORE)):
-                raise ValueError("В основном детекторе должны быть ровно apple, banana, pear и orange.")
+                missing = sorted(set(CORE) - {item["key"] for item in detector.classes})
+                raise ValueError("В основной модели отсутствуют классы: " + ", ".join(missing) + ".")
         except MODEL_LOAD_ERRORS as error:
             errors[profile] = str(error)
+            logger.warning("%s: %s", profile, error)
             continue
         segmenter = None
         if segmenter_path:
             try:
                 segmenter = Detector(local_weights(segmenter_path), profile_params,
-                                     admission.get(profile, []), device, task="segment")
+                                     admission.get(profile, []), device, task="segment", allowed=allowed)
             except MODEL_LOAD_ERRORS as error:
                 errors[f"{profile}_segment"] = str(error)
         profiles[profile] = (detector, segmenter)
@@ -66,7 +74,7 @@ def load_profiles():
                 del profiles["extended"]
         except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as error:
             errors["extended_yaml"] = str(error)
-    return profiles, False, {"errors": errors, "extended_registry": declared}
+    return profiles, False, {"errors": errors, "warnings": warnings, "extended_registry": declared}
 
 
 @asynccontextmanager
@@ -86,7 +94,8 @@ def live():
 @api.get("/models")
 def models():
     return {"test_mode": api.state.test_mode, "profiles": {
-        name: {"classes": detector.classes, "model": detector.identifier, "has_masks": segmenter is not None}
+        name: {"classes": detector.classes, "model": detector.identifier,
+               "has_masks": segmenter is not None or detector.identifier["task"] == "segment"}
         for name, (detector, segmenter) in api.state.profiles.items()},
         **(api.state.report or {"errors": {}, "extended_registry": []})}
 
@@ -102,7 +111,8 @@ def ready():
 def predict(frame_id: UUID, profile: str = "core", image: bytes = Body(media_type="image/jpeg")):
     pair = api.state.profiles.get(profile)
     if pair is None:
-        raise HTTPException(503, detail=f"Модель {profile} недоступна. Проверьте локальные веса.")
+        errors = (api.state.report or {}).get("errors", {})
+        raise HTTPException(503, detail=errors.get(profile, f"Модель {profile} недоступна. Проверьте локальные веса."))
     if not 0 < len(image) <= MAX_IMAGE_BYTES:
         raise HTTPException(400, detail="Некорректный размер кадра.")
     try:

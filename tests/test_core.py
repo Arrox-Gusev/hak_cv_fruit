@@ -1,12 +1,15 @@
 import io
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock
 
 from PIL import Image
 
 from fruitbasket.basket import BasketCheck, difference
 from fruitbasket.domain import model_classes, normalize_photo, summarize
-from fruitbasket.yolo import local_weights
+from fruitbasket.predict import FixtureDetector, match_contours, predict_frame
+from fruitbasket.yolo import file_sha256, local_weights, model_settings
 
 
 class CoreTests(unittest.TestCase):
@@ -58,5 +61,50 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(new_session.observe(3, 2, {"apple": 1}, "third"), "third")
 
     def test_missing_weights_fail_before_dependency_import(self):
-        with self.assertRaisesRegex(ValueError, "best.pt"):
-            local_weights(Path("weights/best.pt"))
+        with TemporaryDirectory() as temporary:
+            with self.assertRaisesRegex(ValueError, "best.pt"):
+                local_weights(Path(temporary) / "best.pt")
+
+    def test_stale_freeze_falls_back_except_in_official_mode(self):
+        import json
+
+        defaults = {"imgsz": 640, "conf": .25, "nms_iou": .65, "max_det": 300}
+        with TemporaryDirectory() as temporary:
+            weights = Path(temporary) / "best.pt"
+            weights.write_bytes(b"first checkpoint")
+            frozen = weights.with_name("frozen.json")
+            chosen = {**defaults, "conf": .6}
+            frozen.write_text(json.dumps({"sha256": file_sha256(weights), "config": chosen}))
+            self.assertEqual(model_settings(weights, defaults), (chosen, None))
+            weights.write_bytes(b"replacement")
+            settings, warning = model_settings(weights, defaults)
+            self.assertEqual(settings, defaults)
+            self.assertIn("SHA-256", warning)
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                model_settings(weights, defaults, strict=True)
+
+    def test_separate_contours_match_boxes_one_to_one_by_class_and_iou(self):
+        apple = {"key": "apple", "xyxy": [0, 0, 10, 10], "polygon": None}
+        mask = {**apple, "polygon": [[0, 0], [0, 10], [10, 0]]}
+        self.assertEqual(match_contours([apple], [
+            {**mask, "key": "orange"}, {**mask, "xyxy": [11, 0, 21, 10]},
+            mask, mask,
+        ]), [mask])
+
+    def test_separate_contours_resolve_overlapping_instances(self):
+        boxes = [{"key": "apple", "xyxy": [x, 0, x + 10, 10]} for x in (3, 0)]
+        masks = [{"key": "apple", "xyxy": [x, 0, x + 10, 10],
+                  "polygon": [[x, 0], [x, 10], [x + 10, 0]]} for x in (2, 5)]
+        self.assertEqual(match_contours(boxes, masks), masks)
+
+    def test_contour_failure_keeps_detection_result(self):
+        buffer = io.BytesIO()
+        Image.new("RGB", (80, 60), "green").save(buffer, format="JPEG")
+        segmenter = Mock()
+        segmenter.predict.side_effect = RuntimeError("segmenter failed")
+        with self.assertLogs("fruitbasket.predict", level="WARNING"):
+            result = predict_frame(buffer.getvalue(), "frame", FixtureDetector(), segmenter)
+        self.assertEqual(len(result["detections"]), 3)
+        self.assertEqual(result["contours"], [])
+        self.assertIsNone(result["mask_model"])
+        self.assertIn("Контуры", result["mask_error"])

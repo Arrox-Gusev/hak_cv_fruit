@@ -1,5 +1,9 @@
+import csv
+import io
+import json
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 from uuid import UUID
 
 import httpx
@@ -14,7 +18,6 @@ from .capture import CaptureError, Captures
 from .db import default_store
 from .domain import CORE, MAX_IMAGE_BYTES
 from .nutrition import NUTRITION, calculate
-from pathlib import Path
 
 
 class InferenceUnavailable(Exception):
@@ -29,6 +32,10 @@ class InferenceClient:
     def request(self, method, path, **kwargs):
         try:
             response = self.client.request(method, path, **kwargs)
+            if response.status_code == 503 and path == "/v1/predict":
+                detail = response.json().get("detail")
+                if isinstance(detail, str):
+                    raise InferenceUnavailable(detail)
             response.raise_for_status()
             return response.json()
         except (httpx.HTTPError, ValueError) as error:
@@ -93,13 +100,17 @@ def create_app(store_factory=default_store):
             raise HTTPException(400, "Неизвестный профиль модели.")
         return profile
 
-    @application.get("/health")
-    def health():
+    @application.get("/ready")
+    def readiness():
         try:
             store().ready()
-            database = True
         except (SQLAlchemyError, HTTPException):
-            database = False
+            return JSONResponse({"postgres": False}, status_code=503)
+        return {"postgres": True}
+
+    @application.get("/health")
+    def health():
+        database = isinstance(readiness(), dict)
         try:
             application.state.inference.request("GET", "/ready", timeout=3)
             inference = True
@@ -201,6 +212,20 @@ def create_app(store_factory=default_store):
     @application.get("/export/{snapshot_id}.json")
     def export_snapshot(snapshot_id: UUID):
         return export({"schema_version": 1, "snapshot": lookup(snapshot_id)}, f"fruit-{snapshot_id}.json")
+
+    @application.get("/export/history.csv")
+    def export_history_csv():
+        fields = ("id", "captured_at", "source", "profile", "counts", "target", "model",
+                  "nutrition", "frame_sha256", "image_url")
+        buffer = io.StringIO(newline="")
+        writer = csv.writer(buffer)
+        writer.writerow(fields)
+        for row in store().history(full=True):
+            record = serialize(row)
+            writer.writerow([json.dumps(record[field], ensure_ascii=False)
+                             if isinstance(record[field], dict) else record[field] for field in fields])
+        return Response(buffer.getvalue().encode("utf-8-sig"), media_type="text/csv",
+                        headers={"Content-Disposition": 'attachment; filename="fruit-history.csv"'})
 
     application.mount("/", StaticFiles(directory=Path(__file__).with_name("static"), html=True), name="web")
     return application

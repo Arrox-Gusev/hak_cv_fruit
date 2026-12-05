@@ -1,5 +1,16 @@
 services:
+  migrate:
+    image: ${COMPOSE_PROJECT_NAME:-hak_cv_fruit}-app
+    pull_policy: never
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://fruit:fruit-local-dev@postgres:5432/fruitbasket}
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   app:
+    image: ${COMPOSE_PROJECT_NAME:-hak_cv_fruit}-app
     build:
       context: .
       target: app
@@ -10,13 +21,16 @@ services:
     ports:
       - "127.0.0.1:${APP_PORT:-8000}:8000"
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      inference:
+        condition: service_started
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).close()"]
-      interval: 20s
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=5).close()"]
+      interval: 5s
       timeout: 7s
       retries: 3
+      start_period: 30s
 
   inference:
     build:
@@ -30,17 +44,18 @@ services:
       EXTENDED_DATASET_YAML: ${EXTENDED_DATASET_YAML:-}
       INFERENCE_CONFIG: ${INFERENCE_CONFIG:-/project/config/baseline.json}
       INFERENCE_FROZEN: ${INFERENCE_FROZEN:-}
+      INFERENCE_STRICT: ${INFERENCE_STRICT:-0}
       ADMISSION_CONFIG: ${ADMISSION_CONFIG:-/project/config/admission.json}
       INFERENCE_DEVICE: ${INFERENCE_DEVICE:-cpu}
       INFERENCE_TEST_MODE: ${INFERENCE_TEST_MODE:-0}
     volumes:
       - ./weights:/models:ro
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/ready', timeout=3).close()"]
-      interval: 20s
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/live', timeout=3).close()"]
+      interval: 5s
       timeout: 5s
       retries: 3
-      start_period: 45s
+      start_period: 2m
 
   postgres:
     image: postgres:17
@@ -51,10 +66,11 @@ services:
     volumes:
       - fruit_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 4s
       retries: 12
+      start_period: 5m
 
 volumes:
   fruit_data:

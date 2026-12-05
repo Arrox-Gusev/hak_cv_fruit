@@ -7,5 +7,7 @@
 !alembic.ini
 !migrations/
 !migrations/**
+!tools/
+!tools/**
 **/__pycache__/
 **/*.pyc

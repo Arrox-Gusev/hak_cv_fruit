@@ -15,6 +15,7 @@ let viewGeneration = 0;
 let pendingAuto;
 let lastResult;
 const colors = ['#91df44', '#ffdc4b', '#86d6ff', '#ff975e'];
+const fruitLabels = {apple: 'Яблоко', banana: 'Банан', pear: 'Груша', orange: 'Апельсин'};
 const sources = {photo: 'Фото', camera: 'Камера', auto: 'Набор собран'};
 const dates = new Intl.DateTimeFormat('ru-RU', {dateStyle: 'short', timeStyle: 'medium'});
 
@@ -110,7 +111,7 @@ function draw(canvas, result) {
   if (byId('boxes').checked) for (const box of result.detections) {
     const [x1, y1, x2, y2] = box.xyxy;
     const color = colorFor(box);
-    const label = box.name + ' ' + Math.round(box.confidence * 100) + '%';
+    const label = (fruitLabels[box.key] ?? box.caption) + ' ' + Math.round(box.confidence * 100) + '%';
     const top = Math.max(0, y1 - 20 * scale);
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
@@ -173,7 +174,7 @@ const loop = new CameraLoop(async (session, sequence, signal) => {
   }
   try {
     if (!await renderFrame(result, session.generation)) return;
-    notice('scan-status', '');
+    notice('scan-status', result.mask_error ?? '');
     if (!job) {
       const state = Object.values(result.target).some(Boolean)
         ? (result.stable_frames > 0 ? 'Точное совпадение · удерживайте корзину в кадре.' : 'Сверьте разницу по видам.')
@@ -380,8 +381,10 @@ async function openSnapshot(id) {
 function showProfile() {
   const report = appConfig.profiles[profile.value];
   const errors = appConfig.errors;
-  notice('model-status', report ? report.model.file + (report.has_masks ? ' · Маски доступны' : ' · Весов сегментации нет')
-    : (errors?.[profile.value] ?? 'Веса выбранного режима не подключены.'), !report);
+  const warning = appConfig.warnings?.[profile.value] ?? errors?.[profile.value + '_segment'];
+  const masks = report?.has_masks ? 'Маски доступны' : 'Контуры недоступны';
+  notice('model-status', report ? [report.model.file, masks, warning].filter(Boolean).join(' · ')
+    : (errors?.[profile.value] ?? errors?.connection ?? 'Веса выбранного режима не подключены.'), !report);
   byId('masks').disabled = !(report?.has_masks || selected?.contours.length);
   byId('test-banner').hidden = !appConfig.test_mode;
 }
@@ -422,7 +425,7 @@ async function bind() {
     notice('scan-status', 'Обрабатываем фото…');
     try {
       const result = await request('/api/frames?profile=' + profile.value, 'POST', file);
-      if (await renderFrame(result, generation)) notice('scan-status', 'Фото обработано.');
+      if (await renderFrame(result, generation)) notice('scan-status', result.mask_error ?? 'Фото обработано.');
     } catch (error) {
       if (generation === viewGeneration) notice('scan-status', error.message, true);
     }

@@ -65,6 +65,8 @@ class PostgresTests(unittest.TestCase):
             self.assertEqual(restarted.get("/export/" + snapshot_id + ".json").json()["snapshot"]["id"], snapshot_id)
             history = restarted.get("/export/history.json").json()["snapshots"]
             self.assertEqual(sum(record["id"] == snapshot_id for record in history), 1)
+            self.assertEqual(restarted.get("/ready").json(), {"postgres": True})
+            self.assertIn(snapshot_id, restarted.get("/export/history.csv").text)
 
     @staticmethod
     def delete_test_records(store, table, delete, keys):

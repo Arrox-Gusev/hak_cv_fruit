@@ -68,7 +68,13 @@
       </div>
     </section>
     <section id="history" aria-labelledby="history-title">
-      <div class="title-row"><h2 id="history-title">История снимков</h2><a class="button" href="/export/history.json">Скачать JSON истории</a></div>
+      <div class="title-row">
+        <h2 id="history-title">История снимков</h2>
+        <div class="toolbar">
+          <a class="button" href="/export/history.json">Скачать JSON истории</a>
+          <a class="button" href="/export/history.csv">CSV</a>
+        </div>
+      </div>
       <p id="history-status" class="muted" role="status"></p>
       <div class="history-layout">
         <ul id="history-list" class="history-list"></ul>
